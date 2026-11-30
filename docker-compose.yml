@@ -1,0 +1,30 @@
+version: '3.8'
+
+services:
+  govnexa-backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "8000:8000"
+    environment:
+      - ENVIRONMENT=production
+      - DATABASE_URL=sqlite:///./govnexa.db
+      - SECRET_KEY=govnexa-production-secret-key-mp-cm-helpline-intelligence-2026
+      - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+    volumes:
+      - govnexa_data:/app
+
+  govnexa-frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    ports:
+      - "5173:5173"
+    environment:
+      - VITE_API_URL=http://localhost:8000/api/v1
+    depends_on:
+      - govnexa-backend
+
+volumes:
+  govnexa_data:
