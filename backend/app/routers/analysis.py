@@ -7,6 +7,7 @@ from app.database import get_db
 from app.models.analysis import RootCauseCluster
 from app.models.grievance import Grievance
 from app.models.audit import AuditLog
+from app.utils.datetime_utils import utc_now
 from app.schemas.analysis import (
     RootCauseClusterResponse,
     ClusterValidationUpdate,
@@ -15,6 +16,7 @@ from app.schemas.analysis import (
 )
 from app.services.ai_engine import ai_engine
 from app.services.auth import get_current_user, require_role
+from app.services.notification_service import notification_service
 from app.models.user import User
 
 router = APIRouter(prefix="/analysis", tags=["Root Cause Intelligence Engine"])
@@ -43,6 +45,18 @@ def trigger_analysis(
     )
     db.add(audit)
     db.commit()
+
+    notification_service.create_notification(
+        db=db,
+        title="AI Pattern Clustering Completed",
+        message=f"Detected {result['clusters_detected']} recurring clusters across {result.get('total_grievances_processed', 0)} records.",
+        notification_type="new_analysis",
+        severity="info",
+        target_role="all",
+        related_entity_type="cluster",
+        related_entity_id=str(result["clusters_detected"]),
+        link_url="/analysis"
+    )
 
     return result
 
@@ -92,6 +106,7 @@ def get_cluster_detail(id: int, db: Session = Depends(get_db)):
     }
 
 @router.patch("/clusters/{id}/validate", response_model=RootCauseClusterResponse)
+@router.post("/clusters/{id}/validate", response_model=RootCauseClusterResponse)
 def validate_cluster(
     id: int,
     payload: ClusterValidationUpdate,
@@ -105,7 +120,7 @@ def validate_cluster(
     cluster.status = payload.status
     cluster.validation_notes = payload.validation_notes
     cluster.validated_by = current_user.full_name or current_user.email
-    cluster.validated_at = datetime.utcnow()
+    cluster.validated_at = utc_now()
 
     audit = AuditLog(
         user_email=current_user.email,
@@ -117,5 +132,18 @@ def validate_cluster(
     db.add(audit)
     db.commit()
     db.refresh(cluster)
+
+    if payload.status == "validated":
+        notification_service.create_notification(
+            db=db,
+            title=f"Root Cause Validated: {cluster.district}",
+            message=f"Officer validated '{cluster.cluster_name}' ({cluster.complaint_count} complaints).",
+            notification_type="new_analysis",
+            severity="success",
+            target_role="all",
+            related_entity_type="cluster",
+            related_entity_id=str(cluster.id),
+            link_url="/recommendations"
+        )
 
     return cluster

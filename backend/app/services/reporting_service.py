@@ -9,6 +9,7 @@ from app.models.grievance import Grievance
 from app.models.analysis import RootCauseCluster
 from app.models.recommendation import PreventiveRecommendation
 from app.models.intervention import Intervention
+from app.utils.datetime_utils import utc_now
 
 class ReportingService:
     def generate_csv_report(
@@ -123,7 +124,7 @@ class ReportingService:
             for i in itvs
         ])
 
-        now_str = datetime.utcnow().strftime("%d %B %Y, %H:%M UTC")
+        now_str = utc_now().strftime("%d %B %Y, %H:%M UTC")
 
         html = f"""<!DOCTYPE html>
 <html>

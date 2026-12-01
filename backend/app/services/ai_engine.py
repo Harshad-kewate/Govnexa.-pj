@@ -11,6 +11,7 @@ from app.models.grievance import Grievance
 from app.models.analysis import RootCauseCluster
 from app.models.recommendation import PreventiveRecommendation
 from app.services.gemini_service import gemini_service
+from app.utils.datetime_utils import utc_now
 
 # Domain specific stopwords for MP CM Helpline context
 CUSTOM_STOPWORDS = {
@@ -299,6 +300,30 @@ class GrievanceIntelligenceEngine:
                     possible_root_cause = domain_info["hypotheses"][hypothesis_idx]
                     recommended_action = domain_info["recommendations"][hypothesis_idx]
 
+                    # If Gemini API is configured and requested, augment root cause synthesis
+                    if use_gemini and gemini_service.is_configured and complaint_count >= 5:
+                        try:
+                            gemini_out = gemini_service.analyze_grievance_cluster_sync(
+                                cluster_name=f"{dist}: Recurring {cat} Issue",
+                                department=dept,
+                                district=dist,
+                                category=cat,
+                                complaints_sample=cluster_texts,
+                                keywords=keywords
+                            )
+                            if gemini_out and "possible_root_cause" in gemini_out:
+                                possible_root_cause = gemini_out["possible_root_cause"]
+                                if "observed_pattern" in gemini_out:
+                                    observed_pattern = gemini_out["observed_pattern"]
+                                if "preventive_recommendation" in gemini_out:
+                                    recommended_action = gemini_out["preventive_recommendation"]
+                                if "confidence_score" in gemini_out:
+                                    confidence = float(gemini_out["confidence_score"])
+                                engine_used = "Hybrid TF-IDF + Gemini 1.5 Flash"
+                        except Exception:
+                            # Graceful fallback to verified domain KB
+                            pass
+
                     # Supporting evidence object
                     sample_complaints = [
                         {
@@ -351,7 +376,7 @@ class GrievanceIntelligenceEngine:
                             cg.cluster_id = cluster_id
 
                         # Also generate an initial preventive recommendation
-                        rec_id = f"REC-{dist[:3].upper()}-{datetime.utcnow().strftime('%y%m')}-{cluster_id:03d}"
+                        rec_id = f"REC-{dist[:3].upper()}-{utc_now().strftime('%y%m')}-{cluster_id:03d}"
                         recommendation = PreventiveRecommendation(
                             recommendation_id=rec_id,
                             cluster_id=cluster_id,

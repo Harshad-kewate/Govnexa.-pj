@@ -2,26 +2,16 @@ import React, { useState, useEffect } from 'react';
 import { apiClient } from '../api/client';
 import { PreventiveRecommendation } from '../types';
 import { Card } from '../components/common/Card';
-import { Badge } from '../components/common/Badge';
 import { Modal } from '../components/common/Modal';
 import { LoadingSpinner } from '../components/common/LoadingSpinner';
-import {
-  Lightbulb,
-  CheckCircle,
-  XCircle,
-  ArrowRight,
-  Workflow,
-  Sparkles,
-  Shield,
-  Layers,
-  MapPin,
-  Clock,
-  Send
-} from 'lucide-react';
+import { SectionHeader } from '../components/common/SectionHeader';
+import { useToast } from '../context/ToastContext';
+import { Lightbulb, Eye, Workflow, MapPin } from 'lucide-react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 
 export const RecommendationsPage: React.FC = () => {
   const navigate = useNavigate();
+  const { showToast } = useToast();
   const [searchParams] = useSearchParams();
   const districtParam = searchParams.get('district') || '';
 
@@ -29,17 +19,9 @@ export const RecommendationsPage: React.FC = () => {
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [statusFilter, setStatusFilter] = useState<string>('');
 
-  // Selected Recommendation for Feedback or Launching Intervention
-  const [selectedRec, setSelectedRec] = useState<PreventiveRecommendation | null>(null);
-  const [officerFeedback, setOfficerFeedback] = useState<string>('');
+  const [detailRec, setDetailRec] = useState<PreventiveRecommendation | null>(null);
   const [isUpdating, setIsUpdating] = useState<boolean>(false);
-
-  // Intervention Launch Modal
-  const [isLaunchModalOpen, setIsLaunchModalOpen] = useState<boolean>(false);
-  const [launchTitle, setLaunchTitle] = useState<string>('');
-  const [launchDesc, setLaunchDesc] = useState<string>('');
-  const [launchDays, setLaunchDays] = useState<number>(30);
-  const [launchOfficer, setLaunchOfficer] = useState<string>('');
+  const [officerName, setOfficerName] = useState<string>('');
 
   const fetchRecommendations = async () => {
     setIsLoading(true);
@@ -50,8 +32,8 @@ export const RecommendationsPage: React.FC = () => {
 
       const res = await apiClient.get(`/recommendations?${params.toString()}`);
       setRecommendations(res.data);
-    } catch (err) {
-      console.error('Failed to load recommendations:', err);
+    } catch {
+      showToast('Could not load recommendations.', 'error');
     } finally {
       setIsLoading(false);
     }
@@ -61,283 +43,221 @@ export const RecommendationsPage: React.FC = () => {
     fetchRecommendations();
   }, [districtParam, statusFilter]);
 
-  // Update Status (Accept / Reject)
-  const handleUpdateStatus = async (id: number, newStatus: string) => {
+  const handleStatusUpdate = async (id: number, status: string) => {
     setIsUpdating(true);
     try {
-      await apiClient.patch(`/recommendations/${id}`, {
-        status: newStatus,
-        officer_feedback: officerFeedback || undefined,
-      });
+      await apiClient.patch(`/recommendations/${id}`, { status });
+      showToast(`Recommendation marked as ${status}.`, 'success');
       fetchRecommendations();
-      if (selectedRec?.id === id) {
-        setSelectedRec(null);
-      }
-    } catch (err) {
-      console.error('Failed to update recommendation:', err);
+      setDetailRec(null);
+    } catch (err: any) {
+      showToast(err?.response?.data?.detail || 'Requires Admin or Officer role.', 'error');
     } finally {
       setIsUpdating(false);
     }
   };
 
-  // Open Launch Intervention Modal
-  const openLaunchModal = (rec: PreventiveRecommendation) => {
-    setSelectedRec(rec);
-    setLaunchTitle(`Operation: ${rec.title.replace('Preventive Remediation: ', '')}`);
-    setLaunchDesc(rec.recommended_action);
-    setLaunchOfficer('');
-    setLaunchDays(30);
-    setIsLaunchModalOpen(true);
-  };
-
-  // Submit Intervention Launch
-  const handleLaunchIntervention = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!selectedRec) return;
+  const handleLaunchIntervention = async (rec: PreventiveRecommendation) => {
     setIsUpdating(true);
     try {
       const targetDate = new Date();
-      targetDate.setDate(targetDate.getDate() + launchDays);
+      targetDate.setDate(targetDate.getDate() + 30);
 
       await apiClient.post('/interventions', {
-        recommendation_id: selectedRec.id,
-        title: launchTitle,
-        description: launchDesc,
-        department: selectedRec.responsible_department,
-        district: selectedRec.target_district || 'Bhopal',
-        target_category: selectedRec.responsible_department.includes('Water')
-          ? 'Water Supply'
-          : selectedRec.responsible_department.includes('Electricity')
-          ? 'Electricity'
-          : selectedRec.responsible_department.includes('Works')
-          ? 'Roads'
-          : 'Sanitation',
+        recommendation_id: rec.id,
+        title: `Action: ${rec.title.replace('Preventive Remediation: ', '')}`,
+        description: rec.recommended_action,
+        department: rec.responsible_department,
+        district: rec.target_district || 'Bhopal',
+        target_category:
+          rec.responsible_department.includes('Water') ||
+          rec.responsible_department.includes('Health Engineering')
+            ? 'Water Supply'
+            : rec.responsible_department.includes('Electricity')
+            ? 'Electricity'
+            : rec.responsible_department.includes('Works')
+            ? 'Roads'
+            : rec.responsible_department.includes('Food')
+            ? 'Ration Distribution'
+            : 'Sanitation',
         target_end_date: targetDate.toISOString(),
-        assigned_officer: launchOfficer || 'Executive Field Officer',
-        notes: `Launched from accepted recommendation ${selectedRec.recommendation_id}`,
+        assigned_officer: officerName || 'Department Field Officer',
+        status: 'approved',
       });
 
-      setIsLaunchModalOpen(false);
-      setSelectedRec(null);
+      showToast('Intervention created!', 'success');
+      setDetailRec(null);
       navigate('/interventions');
-    } catch (err) {
-      console.error('Failed to launch intervention:', err);
+    } catch (err: any) {
+      showToast(err?.response?.data?.detail || 'Requires Admin or Officer role.', 'error');
     } finally {
       setIsUpdating(false);
     }
   };
 
   if (isLoading && recommendations.length === 0) {
-    return <LoadingSpinner message="Synthesizing preventive recommendation protocols..." />;
+    return <LoadingSpinner message="Loading recommendations..." />;
   }
 
   return (
-    <div className="space-y-6">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-2 border-b border-[#E5E7F0]">
-        <div>
-          <div className="flex items-center gap-2">
-            <h1 className="text-xl sm:text-2xl font-black text-[#17243A] tracking-tight">
-              AI Preventive Recommendation Engine
-            </h1>
-            <span className="bg-[#EEF2FF] text-[#3730A3] border border-[#C7D2FE] text-[10px] font-bold px-2 py-0.5 rounded-full flex items-center gap-1">
-              <Lightbulb className="w-3 h-3 text-[#4568F5]" /> Actionable Governance
-            </span>
-          </div>
-          <p className="text-xs text-[#7B8798] mt-0.5">
-            Converting detected grievance failure clusters into verifiable engineering & administrative interventions
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2">
+    <div className="space-y-4">
+      <SectionHeader
+        title="Recommendations"
+        subtitle="Practical actions departments can take to stop recurring complaints"
+        icon={Lightbulb}
+        badgeText={`${recommendations.length} Suggestions`}
+        actions={
           <select
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
-            className="text-xs border border-[#E5E7F0] rounded-md px-2.5 py-1.5 bg-white text-[#17243A] focus:outline-none"
+            aria-label="Filter recommendations by status"
+            className="text-xs border-2 border-[#222222] rounded-lg px-3 py-2 bg-[#FFFCF3] text-[#171717] font-bold"
           >
-            <option value="">All Review Statuses</option>
+            <option value="">All Statuses</option>
             <option value="pending_review">Pending Review</option>
             <option value="accepted">Accepted</option>
             <option value="in_progress">In Progress</option>
             <option value="completed">Completed</option>
             <option value="rejected">Rejected</option>
           </select>
-        </div>
-      </div>
+        }
+      />
 
-      {/* Recommendations Cards Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-        {recommendations.map((rec) => (
-          <div
-            key={rec.id}
-            className="bg-white rounded-xl border border-[#E5E7F0] p-5 shadow-xs hover:border-[#3730A3] hover:shadow-md transition-all flex flex-col justify-between"
-          >
-            <div>
-              {/* Top metadata */}
-              <div className="flex items-center justify-between mb-2">
-                <span className="font-bold text-xs text-[#3730A3]">{rec.recommendation_id}</span>
-                <Badge
-                  variant={
-                    rec.status === 'accepted' || rec.status === 'completed'
-                      ? 'success'
-                      : rec.status === 'in_progress'
-                      ? 'primary'
-                      : rec.status === 'rejected'
-                      ? 'danger'
-                      : 'warning'
-                  }
-                  size="sm"
-                  dot
-                >
-                  {rec.status.replace('_', ' ').toUpperCase()}
-                </Badge>
-              </div>
-
-              <h3 className="font-bold text-base text-[#17243A] leading-snug mb-2">{rec.title}</h3>
-
-              <div className="flex items-center gap-3 text-[11px] text-[#7B8798] mb-3">
-                <span className="font-semibold text-[#17243A] flex items-center gap-1">
-                  <MapPin className="w-3.5 h-3.5 text-[#64748B]" /> {rec.target_district || 'Madhya Pradesh'}
-                </span>
-                <span>•</span>
-                <span>{rec.responsible_department}</span>
-              </div>
-
-              {/* Root cause and action cards */}
-              <div className="space-y-2 text-xs">
-                <div className="bg-[#F8FAFC] p-3 rounded-xl border border-[#E5E7F0]">
-                  <span className="text-[10px] font-bold text-[#64748B] uppercase block mb-0.5">
-                    Identified Root Cause:
+      {recommendations.length === 0 ? (
+        <Card className="text-center py-12 text-xs text-[#525252]">
+          No recommendations match the current filter.
+        </Card>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {recommendations.map((rec) => (
+            <Card key={rec.id} className="p-4! flex flex-col justify-between hover:-translate-y-0.5">
+              <div className="space-y-2.5 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-bold text-[#171717] flex items-center gap-1">
+                    <MapPin className="w-3.5 h-3.5 text-[#E9542F]" />{' '}
+                    {rec.target_district || 'Madhya Pradesh'}
                   </span>
-                  <p className="text-[11px] text-[#334155] leading-relaxed">{rec.possible_root_cause}</p>
+                  <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-[#E9542F]/20 text-[#171717] border border-[#222222] capitalize">
+                    Priority: {rec.priority}
+                  </span>
                 </div>
 
-                <div className="bg-[#F0FDFA] p-3 rounded-xl border border-[#99F6E4]">
-                  <span className="text-[10px] font-bold text-[#0F766E] uppercase block mb-0.5">
-                    Recommended Preventive Action:
+                <div>
+                  <span className="text-[10px] font-black uppercase text-[#525252]">
+                    Identified Problem
                   </span>
-                  <p className="text-[11px] text-[#115E59] font-medium leading-relaxed">
+                  <h3 className="font-black text-sm text-[#171717] mt-0.5">{rec.title}</h3>
+                </div>
+
+                <div className="p-3 rounded-lg bg-[#FFF3D6] border-2 border-[#222222]">
+                  <span className="text-[10px] font-black uppercase text-[#525252] block">
+                    Recommended Action
+                  </span>
+                  <p className="text-xs text-[#171717] font-semibold mt-0.5">
                     {rec.recommended_action}
                   </p>
                 </div>
 
-                <div className="flex items-center justify-between bg-[#F8FAFC] px-3 py-2 rounded-lg text-[11px]">
-                  <span className="text-[#64748B]">Expected Recurrence Reduction:</span>
-                  <span className="font-extrabold text-[#13B8A6]">~{rec.expected_reduction_pct}%</span>
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#525252]">
+                  <span>
+                    Department: <strong className="text-[#171717]">{rec.responsible_department}</strong>
+                  </span>
+                  <span>
+                    Expected Result: <strong className="text-[#E9542F]">-{rec.expected_reduction_pct}% repeat complaints</strong>
+                  </span>
                 </div>
               </div>
+
+              <div className="mt-4 pt-3 border-t-2 border-[#222222] flex items-center justify-between">
+                <span className="text-[11px] font-bold text-[#525252] capitalize">
+                  Status: {rec.status.replace('_', ' ')}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOfficerName('');
+                    setDetailRec(rec);
+                  }}
+                  className="bg-[#FFD92F] hover:bg-[#F5CC18] border-2 border-[#222222] shadow-[2px_2px_0px_#222222] text-[#171717] font-bold text-xs px-3.5 py-1.5 rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Eye className="w-3.5 h-3.5" /> View Details
+                </button>
+              </div>
+            </Card>
+          ))}
+        </div>
+      )}
+
+      {/* Detail Modal */}
+      <Modal
+        isOpen={detailRec !== null}
+        onClose={() => setDetailRec(null)}
+        title={detailRec?.title || 'Recommendation Details'}
+        subtitle={`${detailRec?.target_district || 'MP'} • ${detailRec?.responsible_department}`}
+        maxWidth="lg"
+      >
+        {detailRec && (
+          <div className="space-y-4 text-xs">
+            <div className="p-3 bg-[#FFF3D6] rounded-xl border-2 border-[#222222]">
+              <span className="text-[10px] font-black uppercase text-[#525252] block">
+                Why This Issue Occurs
+              </span>
+              <p className="text-[#171717] mt-0.5">{detailRec.possible_root_cause}</p>
             </div>
 
-            {/* Action buttons */}
-            <div className="mt-4 pt-3 border-t border-[#E5E7F0] flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5">
-                {rec.status === 'pending_review' && (
+            <div className="p-3 bg-[#E9542F]/12 rounded-xl border-2 border-[#222222]">
+              <span className="text-[10px] font-black uppercase text-[#525252] block">
+                Recommended Action
+              </span>
+              <p className="text-[#171717] font-bold mt-0.5">{detailRec.recommended_action}</p>
+            </div>
+
+            <div className="text-[#171717]">
+              <strong>Expected Result:</strong>{' '}
+              {detailRec.expected_outcome || `Estimated ${detailRec.expected_reduction_pct}% reduction in repeat complaints.`}
+            </div>
+
+            <div className="pt-3 border-t-2 border-[#222222] space-y-2.5">
+              <input
+                type="text"
+                placeholder="Assign officer name (optional)"
+                value={officerName}
+                onChange={(e) => setOfficerName(e.target.value)}
+                className="w-full p-2 border-2 border-[#222222] rounded-lg bg-[#FFFCF3] text-xs text-[#171717]"
+              />
+              <div className="flex flex-wrap justify-end gap-2">
+                {detailRec.status === 'pending_review' && (
                   <>
                     <button
-                      onClick={() => handleUpdateStatus(rec.id, 'accepted')}
-                      className="px-2.5 py-1 text-xs font-bold bg-[#F0FDF4] text-[#166534] border border-[#BBF7D0] hover:bg-[#DCFCE7] rounded-lg transition-colors cursor-pointer"
-                    >
-                      Accept Plan
-                    </button>
-                    <button
-                      onClick={() => handleUpdateStatus(rec.id, 'rejected')}
-                      className="px-2.5 py-1 text-xs font-bold bg-[#FEF2F2] text-[#991B1B] border border-[#FECACA] hover:bg-[#FEE2E2] rounded-lg transition-colors cursor-pointer"
+                      type="button"
+                      disabled={isUpdating}
+                      onClick={() => handleStatusUpdate(detailRec.id, 'rejected')}
+                      className="px-3 py-2 rounded-lg bg-[#E9542F] hover:bg-[#D44420] text-white border-2 border-[#222222] font-bold cursor-pointer"
                     >
                       Reject
                     </button>
+                    <button
+                      type="button"
+                      disabled={isUpdating}
+                      onClick={() => handleStatusUpdate(detailRec.id, 'accepted')}
+                      className="px-3 py-2 rounded-lg bg-[#F5EBDD] hover:bg-[#FFF3D6] text-[#171717] border-2 border-[#222222] font-bold cursor-pointer"
+                    >
+                      Accept Plan
+                    </button>
                   </>
                 )}
-                {rec.status === 'accepted' && (
-                  <span className="text-xs font-bold text-[#166534] flex items-center gap-1">
-                    <CheckCircle className="w-4 h-4 text-[#13B8A6]" /> Accepted for Execution
-                  </span>
-                )}
+                <button
+                  type="button"
+                  disabled={isUpdating || detailRec.status === 'rejected'}
+                  onClick={() => handleLaunchIntervention(detailRec)}
+                  className="px-4 py-2 rounded-lg bg-[#FFD92F] hover:bg-[#F5CC18] border-2 border-[#222222] shadow-[2px_2px_0px_#222222] text-[#171717] font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  <Workflow className="w-3.5 h-3.5" /> Start Intervention
+                </button>
               </div>
-
-              {/* Direct Launch Intervention CTA */}
-              <button
-                onClick={() => openLaunchModal(rec)}
-                className="bg-[#3730A3] hover:bg-[#2E2888] text-white text-xs font-bold px-3 py-1.5 rounded-lg flex items-center gap-1.5 shadow-xs transition-colors cursor-pointer"
-              >
-                <Workflow className="w-3.5 h-3.5" /> Launch Intervention <ArrowRight className="w-3.5 h-3.5" />
-              </button>
             </div>
           </div>
-        ))}
-      </div>
-
-      {/* Launch Intervention Modal */}
-      <Modal
-        isOpen={isLaunchModalOpen}
-        onClose={() => setIsLaunchModalOpen(false)}
-        title="Deploy Preventive Intervention"
-        subtitle="Translate accepted recommendation into an active, trackable field operation"
-        maxWidth="lg"
-      >
-        <form onSubmit={handleLaunchIntervention} className="space-y-4 text-xs">
-          <div>
-            <label className="block font-bold text-[#17243A] mb-1">Intervention Title</label>
-            <input
-              type="text"
-              required
-              value={launchTitle}
-              onChange={(e) => setLaunchTitle(e.target.value)}
-              className="w-full p-2 border border-[#E5E7F0] rounded-lg text-xs bg-[#F8FAFC] focus:outline-none focus:ring-1 focus:ring-[#3730A3]"
-            />
-          </div>
-
-          <div>
-            <label className="block font-bold text-[#17243A] mb-1">Scope of Remediation</label>
-            <textarea
-              rows={3}
-              required
-              value={launchDesc}
-              onChange={(e) => setLaunchDesc(e.target.value)}
-              className="w-full p-2 border border-[#E5E7F0] rounded-lg text-xs bg-[#F8FAFC] focus:outline-none focus:ring-1 focus:ring-[#3730A3]"
-            />
-          </div>
-
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block font-bold text-[#17243A] mb-1">Execution Horizon (Days)</label>
-              <input
-                type="number"
-                min="7"
-                max="90"
-                value={launchDays}
-                onChange={(e) => setLaunchDays(parseInt(e.target.value) || 30)}
-                className="w-full p-2 border border-[#E5E7F0] rounded-lg text-xs bg-[#F8FAFC] focus:outline-none focus:ring-1 focus:ring-[#3730A3]"
-              />
-            </div>
-            <div>
-              <label className="block font-bold text-[#17243A] mb-1">Assigned Executive Officer</label>
-              <input
-                type="text"
-                placeholder="e.g. Er. Rajesh Singhal, EE"
-                value={launchOfficer}
-                onChange={(e) => setLaunchOfficer(e.target.value)}
-                className="w-full p-2 border border-[#E5E7F0] rounded-lg text-xs bg-[#F8FAFC] focus:outline-none focus:ring-1 focus:ring-[#3730A3]"
-              />
-            </div>
-          </div>
-
-          <div className="pt-3 border-t border-[#E5E7F0] flex items-center justify-end gap-2">
-            <button
-              type="button"
-              onClick={() => setIsLaunchModalOpen(false)}
-              className="px-3 py-2 text-xs font-bold text-[#64748B] hover:bg-[#F8FAFC] rounded-lg transition-colors cursor-pointer"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={isUpdating}
-              className="px-4 py-2 text-xs font-bold bg-[#3730A3] hover:bg-[#2E2888] text-white rounded-lg shadow-xs flex items-center gap-1.5 transition-colors cursor-pointer"
-            >
-              <Workflow className="w-4 h-4" /> Deploy to Field Registry
-            </button>
-          </div>
-        </form>
+        )}
       </Modal>
     </div>
   );

@@ -1,6 +1,7 @@
 from datetime import datetime
 from sqlalchemy import Column, Integer, String, Text, Float, DateTime, JSON
 from app.database import Base
+from app.utils.datetime_utils import utc_now
 
 class RootCauseCluster(Base):
     __tablename__ = "root_cause_clusters"
@@ -24,4 +25,4 @@ class RootCauseCluster(Base):
     validation_notes = Column(Text, nullable=True)
     validated_at = Column(DateTime, nullable=True)
     
-    created_at = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(DateTime, default=utc_now)

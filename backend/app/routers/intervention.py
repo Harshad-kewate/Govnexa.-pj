@@ -7,15 +7,18 @@ from app.database import get_db
 from app.models.intervention import Intervention, InterventionUpdate
 from app.models.recommendation import PreventiveRecommendation
 from app.models.audit import AuditLog
+from app.utils.datetime_utils import utc_now
 from app.schemas.intervention import (
     InterventionResponse,
     InterventionWithHistoryResponse,
     InterventionCreate,
     InterventionUpdateCreate,
-    InterventionUpdateResponse
+    InterventionUpdateResponse,
+    InterventionStatusUpdate
 )
 from app.services.auth import get_current_user, require_role
 from app.services.impact_service import impact_service
+from app.services.notification_service import notification_service
 from app.models.user import User
 
 router = APIRouter(prefix="/interventions", tags=["Intervention Management"])
@@ -81,7 +84,9 @@ def create_intervention(
 ):
     count = db.query(Intervention).count()
     dist_code = payload.district[:3].upper() if payload.district else "MP"
-    itv_id = f"ITV-{dist_code}-{datetime.utcnow().strftime('%y%m')}-{count + 1:03d}"
+    itv_id = f"ITV-{dist_code}-{utc_now().strftime('%y%m')}-{count + 1:03d}"
+
+    initial_status = payload.status if payload.status in ("pending", "approved", "in_progress") else "pending"
 
     intervention = Intervention(
         intervention_id=itv_id,
@@ -91,9 +96,9 @@ def create_intervention(
         department=payload.department,
         district=payload.district,
         target_category=payload.target_category,
-        start_date=datetime.utcnow(),
+        start_date=utc_now(),
         target_end_date=payload.target_end_date,
-        status="in_progress",
+        status=initial_status,
         assigned_officer=payload.assigned_officer or current_user.full_name or current_user.email,
         created_by=current_user.full_name or current_user.email,
         evaluation_notes=payload.notes
@@ -113,9 +118,9 @@ def create_intervention(
     initial_update = InterventionUpdate(
         intervention_id=intervention.id,
         updated_by=current_user.full_name or current_user.email,
-        status_change="in_progress",
-        progress_percentage=10,
-        notes=f"Intervention initiated: {payload.title}"
+        status_change=initial_status,
+        progress_percentage=10 if initial_status == "pending" else 20,
+        notes=f"Intervention initiated ({initial_status}): {payload.title}"
     )
     db.add(initial_update)
     db.commit()
@@ -129,10 +134,22 @@ def create_intervention(
         action="CREATE_INTERVENTION",
         entity_type="INTERVENTION",
         entity_id=itv_id,
-        details=f"Launched intervention {itv_id} for {payload.department} in {payload.district}"
+        details=f"Launched intervention {itv_id} ({initial_status}) for {payload.department} in {payload.district}"
     )
     db.add(audit)
     db.commit()
+
+    notification_service.create_notification(
+        db=db,
+        title=f"Intervention Assigned: {itv_id}",
+        message=f"{intervention.title} ({intervention.district}) assigned to {intervention.assigned_officer}.",
+        notification_type="intervention_assigned",
+        severity="info",
+        target_role="all",
+        related_entity_type="intervention",
+        related_entity_id=str(intervention.id),
+        link_url="/interventions"
+    )
 
     return intervention
 
@@ -150,7 +167,7 @@ def add_intervention_update(
     if payload.status_change:
         intervention.status = payload.status_change
         if payload.status_change == "completed":
-            intervention.actual_end_date = datetime.utcnow()
+            intervention.actual_end_date = utc_now()
             if intervention.recommendation_id:
                 rec = db.query(PreventiveRecommendation).filter(
                     PreventiveRecommendation.id == intervention.recommendation_id
@@ -172,4 +189,80 @@ def add_intervention_update(
     # Recalculate impact metrics
     impact_service.evaluate_intervention_impact(db, id)
 
+    if payload.status_change:
+        notification_service.create_notification(
+            db=db,
+            title=f"Intervention Status Updated: {intervention.intervention_id}",
+            message=f"Status changed to '{payload.status_change.replace('_', ' ')}' by {current_user.full_name or current_user.email}.",
+            notification_type="intervention_status",
+            severity="success" if payload.status_change == "completed" else "info",
+            target_role="all",
+            related_entity_type="intervention",
+            related_entity_id=str(intervention.id),
+            link_url="/interventions"
+        )
+
     return update_entry
+
+@router.patch("/{id}/status", response_model=InterventionResponse)
+def update_intervention_status(
+    id: int,
+    payload: InterventionStatusUpdate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_role(["admin", "officer"]))
+):
+    allowed = ("pending", "approved", "in_progress", "under_review", "completed")
+    if payload.status not in allowed:
+        raise HTTPException(status_code=400, detail=f"Status must be one of {allowed}")
+
+    intervention = db.query(Intervention).filter(Intervention.id == id).first()
+    if not intervention:
+        raise HTTPException(status_code=404, detail="Intervention not found")
+
+    old_status = intervention.status
+    intervention.status = payload.status
+    if payload.status == "completed":
+        intervention.actual_end_date = utc_now()
+        if intervention.recommendation_id:
+            rec = db.query(PreventiveRecommendation).filter(
+                PreventiveRecommendation.id == intervention.recommendation_id
+            ).first()
+            if rec:
+                rec.status = "completed"
+
+    progress_map = {"pending": 10, "approved": 30, "in_progress": 60, "under_review": 85, "completed": 100}
+    update_entry = InterventionUpdate(
+        intervention_id=id,
+        updated_by=current_user.full_name or current_user.email,
+        status_change=payload.status,
+        progress_percentage=progress_map.get(payload.status, 50),
+        notes=payload.notes or f"Workflow stage transitioned from {old_status} to {payload.status}."
+    )
+    db.add(update_entry)
+
+    audit = AuditLog(
+        user_email=current_user.email,
+        action="UPDATE_INTERVENTION_STATUS",
+        entity_type="INTERVENTION",
+        entity_id=intervention.intervention_id,
+        details=f"Transitioned status {old_status} -> {payload.status}"
+    )
+    db.add(audit)
+    db.commit()
+    db.refresh(intervention)
+
+    impact_service.evaluate_intervention_impact(db, id)
+
+    notification_service.create_notification(
+        db=db,
+        title=f"Intervention {payload.status.replace('_', ' ').title()}: {intervention.intervention_id}",
+        message=f"{intervention.title} transitioned to {payload.status.replace('_', ' ')}.",
+        notification_type="intervention_status",
+        severity="success" if payload.status == "completed" else "info",
+        target_role="all",
+        related_entity_type="intervention",
+        related_entity_id=str(intervention.id),
+        link_url="/interventions"
+    )
+
+    return intervention

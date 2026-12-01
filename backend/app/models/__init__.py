@@ -4,6 +4,7 @@ from app.models.analysis import RootCauseCluster
 from app.models.recommendation import PreventiveRecommendation
 from app.models.intervention import Intervention, InterventionUpdate
 from app.models.audit import AuditLog
+from app.models.notification import Notification
 
 __all__ = [
     "User",
@@ -13,4 +14,5 @@ __all__ = [
     "Intervention",
     "InterventionUpdate",
     "AuditLog",
+    "Notification",
 ]

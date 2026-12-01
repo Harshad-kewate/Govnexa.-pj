@@ -1,8 +1,9 @@
-from datetime import datetime, timedelta
+from datetime import timedelta
 from typing import List, Dict, Any, Optional
 from sqlalchemy.orm import Session
 from sqlalchemy import func, case
 from app.models.grievance import Grievance
+from app.utils.datetime_utils import utc_now
 
 class PredictiveRiskService:
     """
@@ -17,7 +18,7 @@ class PredictiveRiskService:
         department: Optional[str] = None,
         district: Optional[str] = None
     ) -> Dict[str, Any]:
-        now = datetime.utcnow()
+        now = utc_now()
         period_days = 30
         t0 = now - timedelta(days=period_days)
         t_prev = now - timedelta(days=period_days * 2)

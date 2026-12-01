@@ -1,87 +1,76 @@
 import React, { useState, useEffect } from 'react';
+import { useSearchParams, Link } from 'react-router-dom';
 import { apiClient } from '../api/client';
-import { Grievance } from '../types';
+import { Grievance, GrievanceDetailResponse } from '../types';
 import { Card } from '../components/common/Card';
-import { Badge } from '../components/common/Badge';
 import { Modal } from '../components/common/Modal';
 import { LoadingSpinner } from '../components/common/LoadingSpinner';
+import { SectionHeader } from '../components/common/SectionHeader';
+import { useToast } from '../context/ToastContext';
 import {
   Search,
-  Filter,
-  Download,
-  Eye,
-  CheckCircle,
-  Repeat,
-  AlertTriangle,
-  MapPin,
-  Calendar,
-  Layers,
+  RotateCcw,
+  FileQuestion,
   ChevronLeft,
   ChevronRight,
-  Shield,
-  Workflow
+  Eye,
+  FileText,
 } from 'lucide-react';
-import { Link } from 'react-router-dom';
 
 export const GrievancesPage: React.FC = () => {
+  const { showToast } = useToast();
+  const [searchParams] = useSearchParams();
+
   const [grievances, setGrievances] = useState<Grievance[]>([]);
   const [total, setTotal] = useState<number>(0);
   const [page, setPage] = useState<number>(1);
-  const [pageSize, setPageSize] = useState<number>(15);
+  const [pageSize] = useState<number>(15);
   const [totalPages, setTotalPages] = useState<number>(1);
   const [isLoading, setIsLoading] = useState<boolean>(true);
 
-  // Filters
   const [search, setSearch] = useState<string>('');
   const [department, setDepartment] = useState<string>('');
-  const [district, setDistrict] = useState<string>('');
-  const [category, setCategory] = useState<string>('');
-  const [status, setStatus] = useState<string>('');
-  const [priority, setPriority] = useState<string>('');
-  const [isRecurring, setIsRecurring] = useState<string>('');
+  const [district, setDistrict] = useState<string>(searchParams.get('district') || '');
+  const [status, setStatus] = useState<string>(searchParams.get('status') || '');
 
-  // Dropdown options from backend
-  const [options, setOptions] = useState<{
-    departments: string[];
-    districts: string[];
-    categories: string[];
-  }>({
+  const [options, setOptions] = useState<{ departments: string[]; districts: string[] }>({
     departments: [],
     districts: [],
-    categories: []
   });
 
-  // Selected Grievance for Detail Drawer/Modal
+  // Detail modal
   const [selectedGrievanceId, setSelectedGrievanceId] = useState<number | null>(null);
-  const [detailData, setDetailData] = useState<any | null>(null);
+  const [detailData, setDetailData] = useState<GrievanceDetailResponse | null>(null);
   const [isDetailLoading, setIsDetailLoading] = useState<boolean>(false);
+  const [newStatus, setNewStatus] = useState<string>('');
+  const [statusNotes, setStatusNotes] = useState<string>('');
+  const [isUpdatingStatus, setIsUpdatingStatus] = useState<boolean>(false);
 
-  // Fetch Meta Options
   useEffect(() => {
-    apiClient.get('/grievances/meta/options').then((res) => {
-      setOptions({
-        departments: res.data.departments,
-        districts: res.data.districts,
-        categories: res.data.categories
-      });
-    });
+    apiClient
+      .get('/grievances/meta/options')
+      .then((res) => {
+        setOptions({
+          departments: res.data.departments || [],
+          districts: res.data.districts || [],
+        });
+      })
+      .catch((err) => console.error('Failed to load filter options:', err));
   }, []);
 
-  // Fetch Grievances List
   const fetchGrievances = async () => {
     setIsLoading(true);
     try {
       const params = new URLSearchParams({
         page: page.toString(),
         page_size: pageSize.toString(),
+        sort_by: 'submission_date',
+        sort_order: 'desc',
       });
       if (search) params.append('search', search);
       if (department) params.append('department', department);
       if (district) params.append('district', district);
-      if (category) params.append('category', category);
       if (status) params.append('status', status);
-      if (priority) params.append('priority', priority);
-      if (isRecurring !== '') params.append('is_recurring', isRecurring);
 
       const res = await apiClient.get(`/grievances?${params.toString()}`);
       setGrievances(res.data.items);
@@ -89,6 +78,7 @@ export const GrievancesPage: React.FC = () => {
       setTotalPages(res.data.total_pages);
     } catch (err) {
       console.error('Failed to fetch grievances:', err);
+      showToast('Could not load grievances.', 'error');
     } finally {
       setIsLoading(false);
     }
@@ -96,249 +86,205 @@ export const GrievancesPage: React.FC = () => {
 
   useEffect(() => {
     fetchGrievances();
-  }, [page, pageSize, department, district, category, status, priority, isRecurring]);
+  }, [page, pageSize, department, district, status]);
 
-  // Handle Search submit / debounce
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setPage(1);
     fetchGrievances();
   };
 
-  // Open Detail Modal
+  const handleResetFilters = () => {
+    setSearch('');
+    setDepartment('');
+    setDistrict('');
+    setStatus('');
+    setPage(1);
+  };
+
   const openDetail = async (id: number) => {
     setSelectedGrievanceId(id);
     setIsDetailLoading(true);
     try {
-      const res = await apiClient.get(`/grievances/${id}`);
+      const res = await apiClient.get<GrievanceDetailResponse>(`/grievances/${id}`);
       setDetailData(res.data);
+      setNewStatus(res.data.grievance.status);
+      setStatusNotes(res.data.grievance.officer_feedback || '');
     } catch (err) {
-      console.error('Failed to load detail:', err);
+      console.error('Failed to load grievance details:', err);
+      showToast('Could not load grievance details.', 'error');
     } finally {
       setIsDetailLoading(false);
     }
   };
 
-  // Quick Status Update
-  const updateStatus = async (id: number, newStatus: string) => {
+  const handleStatusUpdate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedGrievanceId) return;
+    setIsUpdatingStatus(true);
     try {
-      await apiClient.patch(`/grievances/${id}`, { status: newStatus });
+      await apiClient.patch(`/grievances/${selectedGrievanceId}`, {
+        status: newStatus,
+        officer_feedback: statusNotes || undefined,
+        resolution_notes: newStatus === 'resolved' ? statusNotes || 'Resolved' : undefined,
+      });
+      showToast('Grievance status updated.', 'success');
+      await openDetail(selectedGrievanceId);
       fetchGrievances();
-      if (selectedGrievanceId === id) {
-        openDetail(id);
-      }
-    } catch (err) {
-      console.error('Failed to update status:', err);
+    } catch (err: any) {
+      showToast(err?.response?.data?.detail || 'Update failed.', 'error');
+    } finally {
+      setIsUpdatingStatus(false);
     }
   };
 
+  const renderStatusBadge = (s: string) => {
+    const label = s === 'in_progress' ? 'In Progress' : s.charAt(0).toUpperCase() + s.slice(1);
+    const cls =
+      s === 'resolved'
+        ? 'bg-[#FFD92F] text-[#171717] border-[#222222]'
+        : s === 'in_progress'
+        ? 'bg-[#F5EBDD] text-[#171717] border-[#222222]'
+        : 'bg-[#E9542F] text-white border-[#222222]';
+
+    return (
+      <span className={`inline-block px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${cls}`}>
+        {label}
+      </span>
+    );
+  };
+
   return (
-    <div className="space-y-6">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-2 border-b border-[#E5E7F0]">
-        <div>
-          <h1 className="text-xl sm:text-2xl font-black text-[#17243A] tracking-tight">
-            Grievance Registry & Lifecycle Management
-          </h1>
-          <p className="text-xs text-[#7B8798] mt-0.5">
-            Real-time searchable database of CM Helpline public complaints • Total: {total.toLocaleString()} records
-          </p>
-        </div>
+    <div className="space-y-4">
+      <SectionHeader
+        title="Grievances"
+        subtitle={`Browse and filter ${total.toLocaleString()} public complaints`}
+        icon={FileText}
+        badgeText={`${total.toLocaleString()} Total`}
+      />
 
-        <div className="flex items-center gap-2">
-          <a
-            href={`${apiClient.defaults.baseURL}/reports/export-csv?report_type=grievances`}
-            target="_blank"
-            rel="noreferrer"
-            className="bg-white border border-[#E5E7F0] hover:bg-[#F8FAFC] text-[#17243A] text-xs font-bold px-3 py-1.5 rounded-lg shadow-xs flex items-center gap-1.5 transition-colors"
-          >
-            <Download className="w-3.5 h-3.5 text-[#3730A3]" /> Export CSV
-          </a>
-        </div>
-      </div>
-
-      {/* Filter and Search Bar */}
+      {/* Simple Search & Filter Bar */}
       <Card className="p-4!">
-        <form onSubmit={handleSearchSubmit} className="space-y-3">
-          <div className="flex flex-col md:flex-row items-center gap-3">
-            <div className="relative flex-1 w-full">
-              <Search className="w-4 h-4 absolute left-3 top-2.5 text-[#94A3B8]" />
-              <input
-                type="text"
-                placeholder="Search by ID, keyword (e.g. transformer, pipeline, ration), or locality..."
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                className="w-full pl-9 pr-4 py-2 text-xs border border-[#E5E7F0] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#3730A3] bg-[#F8FAFC]"
-              />
-            </div>
-            <button
-              type="submit"
-              className="w-full md:w-auto bg-[#3730A3] hover:bg-[#2E2888] text-white text-xs font-bold px-4 py-2 rounded-lg transition-colors cursor-pointer"
-            >
-              Search
-            </button>
+        <form onSubmit={handleSearchSubmit} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+          <div className="relative lg:col-span-2">
+            <Search className="w-4 h-4 absolute left-3 top-2.5 text-[#525252]" />
+            <input
+              type="text"
+              placeholder="Search by ID, title, or area..."
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              aria-label="Search grievances"
+              className="w-full pl-9 pr-3 py-2 text-xs border-2 border-[#222222] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#FFD92F] bg-[#FFFCF3] text-[#171717]"
+            />
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-2 pt-2 border-t border-[#E5E7F0]">
-            <select
-              value={department}
-              onChange={(e) => { setDepartment(e.target.value); setPage(1); }}
-              className="text-xs border border-[#E5E7F0] rounded-md px-2 py-1.5 bg-[#F8FAFC] text-[#17243A] focus:outline-none"
-            >
-              <option value="">All Departments</option>
-              {options.departments.map((d) => (
-                <option key={d} value={d}>{d}</option>
-              ))}
-            </select>
+          <select
+            value={department}
+            onChange={(e) => { setDepartment(e.target.value); setPage(1); }}
+            aria-label="Filter by department"
+            className="text-xs border-2 border-[#222222] rounded-lg px-2.5 py-2 bg-[#FFFCF3] text-[#171717] font-semibold focus:outline-none focus:ring-2 focus:ring-[#FFD92F]"
+          >
+            <option value="">All Departments</option>
+            {options.departments.map((d) => (
+              <option key={d} value={d}>{d}</option>
+            ))}
+          </select>
 
-            <select
-              value={district}
-              onChange={(e) => { setDistrict(e.target.value); setPage(1); }}
-              className="text-xs border border-[#E5E7F0] rounded-md px-2 py-1.5 bg-[#F8FAFC] text-[#17243A] focus:outline-none"
-            >
-              <option value="">All Districts</option>
-              {options.districts.map((d) => (
-                <option key={d} value={d}>{d}</option>
-              ))}
-            </select>
+          <select
+            value={district}
+            onChange={(e) => { setDistrict(e.target.value); setPage(1); }}
+            aria-label="Filter by district"
+            className="text-xs border-2 border-[#222222] rounded-lg px-2.5 py-2 bg-[#FFFCF3] text-[#171717] font-semibold focus:outline-none focus:ring-2 focus:ring-[#FFD92F]"
+          >
+            <option value="">All Districts</option>
+            {options.districts.map((d) => (
+              <option key={d} value={d}>{d}</option>
+            ))}
+          </select>
 
-            <select
-              value={category}
-              onChange={(e) => { setCategory(e.target.value); setPage(1); }}
-              className="text-xs border border-[#E5E7F0] rounded-md px-2 py-1.5 bg-[#F8FAFC] text-[#17243A] focus:outline-none"
-            >
-              <option value="">All Categories</option>
-              {options.categories.map((c) => (
-                <option key={c} value={c}>{c}</option>
-              ))}
-            </select>
-
+          <div className="flex gap-2">
             <select
               value={status}
               onChange={(e) => { setStatus(e.target.value); setPage(1); }}
-              className="text-xs border border-[#E5E7F0] rounded-md px-2 py-1.5 bg-[#F8FAFC] text-[#17243A] focus:outline-none"
+              aria-label="Filter by status"
+              className="flex-1 text-xs border-2 border-[#222222] rounded-lg px-2.5 py-2 bg-[#FFFCF3] text-[#171717] font-semibold focus:outline-none focus:ring-2 focus:ring-[#FFD92F]"
             >
               <option value="">All Statuses</option>
               <option value="pending">Pending</option>
               <option value="in_progress">In Progress</option>
               <option value="resolved">Resolved</option>
-              <option value="escalated">Escalated</option>
             </select>
 
-            <select
-              value={priority}
-              onChange={(e) => { setPriority(e.target.value); setPage(1); }}
-              className="text-xs border border-[#E5E7F0] rounded-md px-2 py-1.5 bg-[#F8FAFC] text-[#17243A] focus:outline-none"
+            <button
+              type="submit"
+              className="bg-[#FFD92F] hover:bg-[#F5CC18] text-[#171717] border-2 border-[#222222] shadow-[2px_2px_0px_#222222] text-xs font-bold px-3.5 py-2 rounded-lg cursor-pointer"
             >
-              <option value="">All Priorities</option>
-              <option value="critical">Critical</option>
-              <option value="high">High</option>
-              <option value="medium">Medium</option>
-              <option value="low">Low</option>
-            </select>
+              Search
+            </button>
 
-            <select
-              value={isRecurring}
-              onChange={(e) => { setIsRecurring(e.target.value); setPage(1); }}
-              className="text-xs border border-[#E5E7F0] rounded-md px-2 py-1.5 bg-[#F8FAFC] text-[#17243A] focus:outline-none font-semibold text-[#F06449]"
-            >
-              <option value="">All (Recurring & Non)</option>
-              <option value="true">Recurring Only</option>
-              <option value="false">Non-Recurring</option>
-            </select>
+            {(search || department || district || status) && (
+              <button
+                type="button"
+                onClick={handleResetFilters}
+                title="Reset filters"
+                className="p-2 rounded-lg border-2 border-[#222222] bg-[#F5EBDD] hover:bg-[#E9542F] hover:text-white text-[#171717] cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+              </button>
+            )}
           </div>
         </form>
       </Card>
 
-      {/* Grievances Table */}
+      {/* Clean Table */}
       <Card className="p-0! overflow-hidden">
         {isLoading ? (
-          <LoadingSpinner message="Querying grievance database..." />
+          <LoadingSpinner message="Loading grievances..." />
+        ) : grievances.length === 0 ? (
+          <div className="text-center py-12 px-4">
+            <FileQuestion className="w-10 h-10 text-[#525252] mx-auto mb-2" />
+            <h3 className="font-bold text-sm text-[#171717]">No Grievances Found</h3>
+            <p className="text-xs text-[#525252] mt-1">Try changing your search or filters.</p>
+          </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs text-[#17243A]">
-              <thead className="bg-[#F8FAFC] border-b border-[#E5E7F0] text-[11px] font-bold uppercase text-[#64748B]">
+            <table className="w-full text-left text-xs text-[#171717]">
+              <thead className="bg-[#F5EBDD] border-b-2 border-[#222222] text-[11px] font-black uppercase text-[#171717]">
                 <tr>
                   <th className="py-3 px-4">Grievance ID</th>
-                  <th className="py-3 px-4">Title & Details</th>
-                  <th className="py-3 px-4">Department / Category</th>
-                  <th className="py-3 px-4">Location</th>
-                  <th className="py-3 px-4">Recurrence</th>
-                  <th className="py-3 px-4">Priority</th>
+                  <th className="py-3 px-4">Department</th>
+                  <th className="py-3 px-4">District</th>
+                  <th className="py-3 px-4">Category</th>
                   <th className="py-3 px-4">Status</th>
+                  <th className="py-3 px-4">Date</th>
                   <th className="py-3 px-4 text-right">Action</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#E5E7F0]">
+              <tbody className="divide-y divide-[#222222]/20">
                 {grievances.map((g) => (
-                  <tr key={g.id} className="hover:bg-[#F8FAFC] transition-colors">
-                    <td className="py-3 px-4 font-bold text-[#3730A3] whitespace-nowrap">
+                  <tr key={g.id} className="hover:bg-[#FFF3D6] transition-colors">
+                    <td className="py-3 px-4 font-bold text-[#171717] whitespace-nowrap">
                       {g.grievance_id}
-                      <div className="text-[10px] text-[#7B8798] font-normal">
-                        {new Date(g.submission_date).toLocaleDateString()}
-                      </div>
-                    </td>
-
-                    <td className="py-3 px-4 max-w-xs">
-                      <div className="font-bold text-[#17243A] truncate">{g.title}</div>
-                      <div className="text-[11px] text-[#7B8798] line-clamp-1">{g.description}</div>
-                    </td>
-
-                    <td className="py-3 px-4 whitespace-nowrap">
-                      <div className="font-semibold">{g.category}</div>
-                      <div className="text-[10px] text-[#7B8798]">{g.department}</div>
-                    </td>
-
-                    <td className="py-3 px-4 whitespace-nowrap">
-                      <div className="font-semibold flex items-center gap-1">
-                        <MapPin className="w-3 h-3 text-[#64748B]" /> {g.district}
-                      </div>
-                      <div className="text-[10px] text-[#7B8798]">{g.locality || 'General Ward'}</div>
-                    </td>
-
-                    <td className="py-3 px-4 whitespace-nowrap">
-                      {g.is_recurring ? (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#FEF2F2] text-[#F06449] border border-[#FECACA]">
-                          <Repeat className="w-3 h-3" /> {g.recurrence_count}x Cluster
+                      {g.is_recurring && (
+                        <span className="ml-1.5 text-[10px] font-bold bg-[#E9542F]/20 text-[#171717] border border-[#222222] px-1.5 py-0.5 rounded">
+                          Repeat
                         </span>
-                      ) : (
-                        <span className="text-[10px] text-[#94A3B8]">Single filing</span>
                       )}
                     </td>
-
-                    <td className="py-3 px-4 whitespace-nowrap">
-                      <Badge
-                        variant={
-                          g.priority === 'critical' ? 'danger' : g.priority === 'high' ? 'warning' : 'neutral'
-                        }
-                        size="sm"
-                      >
-                        {g.priority}
-                      </Badge>
+                    <td className="py-3 px-4">{g.department}</td>
+                    <td className="py-3 px-4 font-semibold">{g.district}</td>
+                    <td className="py-3 px-4">{g.category}</td>
+                    <td className="py-3 px-4 whitespace-nowrap">{renderStatusBadge(g.status)}</td>
+                    <td className="py-3 px-4 text-[#525252] whitespace-nowrap">
+                      {new Date(g.submission_date).toLocaleDateString()}
                     </td>
-
-                    <td className="py-3 px-4 whitespace-nowrap">
-                      <Badge
-                        variant={
-                          g.status === 'resolved'
-                            ? 'success'
-                            : g.status === 'in_progress'
-                            ? 'primary'
-                            : 'neutral'
-                        }
-                        size="sm"
-                        dot
-                      >
-                        {g.status}
-                      </Badge>
-                    </td>
-
                     <td className="py-3 px-4 text-right whitespace-nowrap">
                       <button
+                        type="button"
                         onClick={() => openDetail(g.id)}
-                        className="px-2.5 py-1 text-xs font-bold text-[#3730A3] hover:bg-[#EEF2FF] rounded-md transition-colors"
+                        className="px-3 py-1.5 text-xs font-bold bg-[#FFD92F] hover:bg-[#F5CC18] border border-[#222222] text-[#171717] rounded-lg inline-flex items-center gap-1 cursor-pointer transition-colors"
                       >
-                        Inspect
+                        <Eye className="w-3.5 h-3.5" /> View Details
                       </button>
                     </td>
                   </tr>
@@ -348,26 +294,25 @@ export const GrievancesPage: React.FC = () => {
           </div>
         )}
 
-        {/* Pagination Toolbar */}
-        <div className="p-4 border-t border-[#E5E7F0] flex flex-wrap items-center justify-between gap-3 text-xs text-[#7B8798]">
-          <div>
-            Showing Page <span className="font-bold text-[#17243A]">{page}</span> of{' '}
-            <span className="font-bold text-[#17243A]">{totalPages}</span> ({total} total records)
-          </div>
-
-          <div className="flex items-center gap-2">
+        {/* Pagination */}
+        <div className="px-4 py-3 bg-[#F5EBDD] border-t-2 border-[#222222] flex items-center justify-between text-xs text-[#171717]">
+          <span>
+            Page <strong>{page}</strong> of <strong>{totalPages || 1}</strong>
+          </span>
+          <div className="flex items-center gap-1.5">
             <button
-              onClick={() => setPage((p) => Math.max(1, p - 1))}
-              disabled={page <= 1}
-              className="p-1.5 border border-[#E5E7F0] rounded-md hover:bg-[#F8FAFC] disabled:opacity-40 disabled:cursor-not-allowed"
+              onClick={() => setPage((p) => Math.max(p - 1, 1))}
+              disabled={page === 1}
+              aria-label="Previous page"
+              className="p-1.5 rounded-lg border-2 border-[#222222] bg-[#FFFCF3] hover:bg-[#FFD92F] disabled:opacity-40 cursor-pointer"
             >
               <ChevronLeft className="w-4 h-4" />
             </button>
-            <span className="px-2 font-bold text-[#17243A]">{page}</span>
             <button
-              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+              onClick={() => setPage((p) => Math.min(p + 1, totalPages))}
               disabled={page >= totalPages}
-              className="p-1.5 border border-[#E5E7F0] rounded-md hover:bg-[#F8FAFC] disabled:opacity-40 disabled:cursor-not-allowed"
+              aria-label="Next page"
+              className="p-1.5 rounded-lg border-2 border-[#222222] bg-[#FFFCF3] hover:bg-[#FFD92F] disabled:opacity-40 cursor-pointer"
             >
               <ChevronRight className="w-4 h-4" />
             </button>
@@ -375,130 +320,114 @@ export const GrievancesPage: React.FC = () => {
         </div>
       </Card>
 
-      {/* Detail Inspection Modal */}
+      {/* Detail Modal */}
       <Modal
         isOpen={selectedGrievanceId !== null}
-        onClose={() => { setSelectedGrievanceId(null); setDetailData(null); }}
-        title={`Grievance ${detailData?.grievance?.grievance_id || 'Inspection'}`}
-        subtitle="Full evidence trace, similar complaints & AI pattern linkages"
-        maxWidth="xl"
+        onClose={() => {
+          setSelectedGrievanceId(null);
+          setDetailData(null);
+        }}
+        title={detailData?.grievance.title || 'Grievance Details'}
+        subtitle={
+          detailData?.grievance
+            ? `${detailData.grievance.grievance_id} • ${detailData.grievance.district} (${
+                detailData.grievance.locality || 'Area'
+              })`
+            : ''
+        }
+        maxWidth="lg"
       >
         {isDetailLoading || !detailData ? (
-          <LoadingSpinner message="Loading full complaint dossier..." />
+          <LoadingSpinner message="Loading details..." />
         ) : (
-          <div className="space-y-5 text-xs">
-            {/* Top metadata cards */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 bg-[#F8FAFC] p-3 rounded-xl border border-[#E5E7F0]">
-              <div>
-                <span className="text-[10px] font-bold text-[#7B8798] uppercase">Department</span>
-                <div className="font-bold text-[#17243A]">{detailData.grievance.department}</div>
+          <div className="space-y-4 text-xs">
+            <div className="p-3.5 bg-[#FFF3D6] rounded-xl border-2 border-[#222222]">
+              <span className="text-[10px] font-black text-[#525252] uppercase block mb-1">
+                Complaint Description
+              </span>
+              <p className="text-[#171717] leading-relaxed">{detailData.grievance.description}</p>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              <div className="p-2.5 bg-[#FFFCF3] rounded-lg border-2 border-[#222222]">
+                <span className="text-[10px] text-[#525252] block">Department</span>
+                <span className="font-bold text-[#171717]">{detailData.grievance.department}</span>
               </div>
-              <div>
-                <span className="text-[10px] font-bold text-[#7B8798] uppercase">District & Ward</span>
-                <div className="font-bold text-[#17243A]">{detailData.grievance.district} ({detailData.grievance.locality})</div>
+              <div className="p-2.5 bg-[#FFFCF3] rounded-lg border-2 border-[#222222]">
+                <span className="text-[10px] text-[#525252] block">Category</span>
+                <span className="font-bold text-[#171717]">{detailData.grievance.category}</span>
               </div>
-              <div>
-                <span className="text-[10px] font-bold text-[#7B8798] uppercase">Filing Date</span>
-                <div className="font-bold text-[#17243A]">
+              <div className="p-2.5 bg-[#FFFCF3] rounded-lg border-2 border-[#222222]">
+                <span className="text-[10px] text-[#525252] block">Status</span>
+                <div className="mt-0.5">{renderStatusBadge(detailData.grievance.status)}</div>
+              </div>
+              <div className="p-2.5 bg-[#FFFCF3] rounded-lg border-2 border-[#222222]">
+                <span className="text-[10px] text-[#525252] block">Submitted</span>
+                <span className="font-bold text-[#171717]">
                   {new Date(detailData.grievance.submission_date).toLocaleDateString()}
-                </div>
-              </div>
-              <div>
-                <span className="text-[10px] font-bold text-[#7B8798] uppercase">Recurrence</span>
-                <div className="font-bold text-[#F06449]">
-                  {detailData.grievance.is_recurring ? `${detailData.grievance.recurrence_count}x In Cluster` : 'Single'}
-                </div>
+                </span>
               </div>
             </div>
 
-            {/* Description */}
-            <div>
-              <h4 className="font-bold text-[#17243A] mb-1">{detailData.grievance.title}</h4>
-              <p className="p-3 bg-white border border-[#E5E7F0] rounded-xl text-[#334155] leading-relaxed">
-                {detailData.grievance.description}
-              </p>
-            </div>
-
-            {/* AI Pattern & Root Cause Box */}
             {detailData.cluster_info && (
-              <div className="bg-[#EEF2FF] border border-[#C7D2FE] rounded-xl p-4">
-                <div className="flex items-center justify-between mb-2">
-                  <span className="font-bold text-[#3730A3] flex items-center gap-1.5">
-                    <Shield className="w-4 h-4 text-[#4568F5]" /> AI Cluster Linkage: {detailData.cluster_info.cluster_name}
-                  </span>
-                  <span className="text-[10px] font-bold text-[#13B8A6] bg-white px-2 py-0.5 rounded-full border border-[#99F6E4]">
-                    {Math.round(detailData.cluster_info.confidence_score * 100)}% Confidence
+              <div className="p-3.5 bg-[#E9542F]/12 border-2 border-[#222222] rounded-xl space-y-1">
+                <div className="flex items-center justify-between font-bold text-[#171717]">
+                  <span>Possible Root Cause (AI Suggestion)</span>
+                  <span className="text-[11px] bg-[#FFD92F] border border-[#222222] px-2 py-0.5 rounded-full">
+                    {Math.round(detailData.cluster_info.confidence_score * 100)}% confidence
                   </span>
                 </div>
-                <div className="space-y-1.5 text-[11px]">
-                  <p>
-                    <strong className="text-[#475569]">Observed Pattern:</strong> {detailData.cluster_info.observed_pattern}
-                  </p>
-                  <p className="text-[#3730A3] bg-white/80 p-2 rounded-lg border border-[#C7D2FE]">
-                    <strong>Hypothesized Root Cause:</strong> {detailData.cluster_info.possible_root_cause}
-                  </p>
-                </div>
+                <p className="text-[#171717]">{detailData.cluster_info.possible_root_cause}</p>
               </div>
             )}
 
-            {/* Similar Complaints in Ward */}
-            {detailData.similar_grievances && detailData.similar_grievances.length > 0 && (
-              <div>
-                <h5 className="font-bold text-[#17243A] mb-2 flex items-center gap-1.5">
-                  <Repeat className="w-3.5 h-3.5 text-[#F06449]" /> Similar Recurring Complaints in this Sector
-                </h5>
-                <div className="space-y-2">
-                  {detailData.similar_grievances.map((sim: any) => (
-                    <div
-                      key={sim.id}
-                      className="p-2.5 bg-[#F8FAFC] border border-[#E5E7F0] rounded-lg flex items-center justify-between"
-                    >
-                      <div>
-                        <span className="font-bold text-[#3730A3] mr-2">{sim.grievance_id}</span>
-                        <span className="text-[#17243A]">{sim.title}</span>
-                      </div>
-                      <Badge variant="neutral" size="sm">{sim.status}</Badge>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {/* Related Preventive Intervention */}
             {detailData.related_intervention && (
-              <div className="bg-[#F0FDFA] border border-[#99F6E4] rounded-xl p-3">
-                <div className="flex items-center justify-between">
-                  <span className="font-bold text-[#0F766E] flex items-center gap-1">
-                    <Workflow className="w-4 h-4" /> Active Preventive Intervention: {detailData.related_intervention.title}
+              <div className="p-3 bg-[#FFF3D6] border-2 border-[#222222] rounded-xl flex items-center justify-between">
+                <div>
+                  <span className="font-bold text-[#171717] block">
+                    Related Intervention: {detailData.related_intervention.title}
                   </span>
-                  <Link
-                    to="/interventions"
-                    className="font-bold text-xs text-[#0F766E] hover:underline"
-                  >
-                    View Operation →
-                  </Link>
+                  <span className="text-[11px] text-[#525252]">
+                    Status: {detailData.related_intervention.status.replace('_', ' ')}
+                  </span>
                 </div>
+                <Link to="/interventions" className="font-bold text-[#171717] bg-[#FFD92F] border border-[#222222] px-2.5 py-1 rounded-lg">
+                  View →
+                </Link>
               </div>
             )}
 
-            {/* Status Change Control */}
-            <div className="pt-3 border-t border-[#E5E7F0] flex items-center justify-between">
-              <span className="text-xs font-semibold text-[#64748B]">Update Resolution Lifecycle:</span>
-              <div className="flex items-center gap-2">
-                <button
-                  onClick={() => updateStatus(detailData.grievance.id, 'in_progress')}
-                  className="px-3 py-1 bg-[#EEF2FF] text-[#3730A3] hover:bg-[#E0E7FF] font-bold rounded-lg transition-colors cursor-pointer"
+            <form onSubmit={handleStatusUpdate} className="p-3.5 bg-[#F5EBDD] rounded-xl border-2 border-[#222222] space-y-2.5">
+              <span className="font-black text-[#171717] block">Update Status</span>
+              <div className="flex flex-wrap gap-2">
+                <select
+                  value={newStatus}
+                  onChange={(e) => setNewStatus(e.target.value)}
+                  aria-label="Select new status"
+                  className="p-2 border-2 border-[#222222] rounded-lg bg-[#FFFCF3] text-xs font-bold text-[#171717]"
                 >
-                  Mark In Progress
-                </button>
+                  <option value="pending">Pending</option>
+                  <option value="in_progress">In Progress</option>
+                  <option value="resolved">Resolved</option>
+                </select>
+
+                <input
+                  type="text"
+                  placeholder="Add action note..."
+                  value={statusNotes}
+                  onChange={(e) => setStatusNotes(e.target.value)}
+                  className="flex-1 min-w-[160px] p-2 border-2 border-[#222222] rounded-lg bg-[#FFFCF3] text-xs text-[#171717]"
+                />
+
                 <button
-                  onClick={() => updateStatus(detailData.grievance.id, 'resolved')}
-                  className="px-3 py-1 bg-[#F0FDF4] text-[#166534] hover:bg-[#DCFCE7] font-bold rounded-lg transition-colors cursor-pointer"
+                  type="submit"
+                  disabled={isUpdatingStatus}
+                  className="bg-[#FFD92F] hover:bg-[#F5CC18] border-2 border-[#222222] text-[#171717] px-4 py-2 rounded-lg font-bold text-xs cursor-pointer disabled:opacity-50"
                 >
-                  Mark Resolved
+                  {isUpdatingStatus ? 'Saving...' : 'Save'}
                 </button>
               </div>
-            </div>
+            </form>
           </div>
         )}
       </Modal>

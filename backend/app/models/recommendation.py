@@ -1,6 +1,7 @@
 from datetime import datetime
 from sqlalchemy import Column, Integer, String, Text, Float, DateTime, ForeignKey
 from app.database import Base
+from app.utils.datetime_utils import utc_now
 
 class PreventiveRecommendation(Base):
     __tablename__ = "preventive_recommendations"
@@ -26,4 +27,4 @@ class PreventiveRecommendation(Base):
     reviewed_by = Column(String(255), nullable=True)
     reviewed_at = Column(DateTime, nullable=True)
     
-    created_at = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(DateTime, default=utc_now)

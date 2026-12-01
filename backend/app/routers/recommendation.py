@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.models.recommendation import PreventiveRecommendation
 from app.models.audit import AuditLog
+from app.utils.datetime_utils import utc_now
 from app.schemas.recommendation import (
     RecommendationResponse,
     RecommendationUpdate,
@@ -58,7 +59,7 @@ def update_recommendation(
     if payload.officer_feedback is not None:
         rec.officer_feedback = payload.officer_feedback
     rec.reviewed_by = current_user.full_name or current_user.email
-    rec.reviewed_at = datetime.utcnow()
+    rec.reviewed_at = utc_now()
 
     audit = AuditLog(
         user_email=current_user.email,
@@ -80,7 +81,7 @@ def create_recommendation(
     current_user: User = Depends(require_role(["admin", "officer"]))
 ):
     count = db.query(PreventiveRecommendation).count()
-    rec_id = f"REC-MANUAL-{datetime.utcnow().strftime('%y%m')}-{count + 1:03d}"
+    rec_id = f"REC-MANUAL-{utc_now().strftime('%y%m')}-{count + 1:03d}"
 
     rec = PreventiveRecommendation(
         recommendation_id=rec_id,

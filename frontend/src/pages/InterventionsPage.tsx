@@ -2,49 +2,34 @@ import React, { useState, useEffect } from 'react';
 import { apiClient } from '../api/client';
 import { Intervention, InterventionUpdate } from '../types';
 import { Card } from '../components/common/Card';
-import { Badge } from '../components/common/Badge';
 import { Modal } from '../components/common/Modal';
 import { LoadingSpinner } from '../components/common/LoadingSpinner';
-import {
-  Workflow,
-  Plus,
-  CheckCircle,
-  Clock,
-  MapPin,
-  Calendar,
-  User,
-  ArrowRight,
-  TrendingDown,
-  FileText,
-  Activity,
-  Send
-} from 'lucide-react';
-import { Link } from 'react-router-dom';
+import { SectionHeader } from '../components/common/SectionHeader';
+import { useToast } from '../context/ToastContext';
+import { useAuth } from '../context/AuthContext';
+import { Workflow, Plus, User, Calendar, MapPin } from 'lucide-react';
 
 export const InterventionsPage: React.FC = () => {
+  const { showToast } = useToast();
+  const { role } = useAuth();
+  const canModify = role === 'admin' || role === 'officer';
+
   const [interventions, setInterventions] = useState<Intervention[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [statusFilter, setStatusFilter] = useState<string>('');
+  const [updatingId, setUpdatingId] = useState<number | null>(null);
 
-  // Selected Intervention for Detail & Milestone Updates
   const [selectedItvId, setSelectedItvId] = useState<number | null>(null);
   const [selectedItv, setSelectedItv] = useState<any | null>(null);
-  const [isDetailLoading, setIsDetailLoading] = useState<boolean>(false);
+  const [noteInput, setNoteInput] = useState<string>('');
+  const [statusInput, setStatusInput] = useState<string>('in_progress');
+  const [isSaving, setIsSaving] = useState<boolean>(false);
 
-  // New Progress Update Form state
-  const [newProgress, setNewProgress] = useState<number>(50);
-  const [newStatusChange, setNewStatusChange] = useState<string>('in_progress');
-  const [newNotes, setNewNotes] = useState<string>('');
-  const [isSubmittingUpdate, setIsSubmittingUpdate] = useState<boolean>(false);
-
-  // New Intervention Modal
-  const [isCreateModalOpen, setIsCreateModalOpen] = useState<boolean>(false);
+  const [isCreateOpen, setIsCreateOpen] = useState<boolean>(false);
   const [newTitle, setNewTitle] = useState<string>('');
   const [newDesc, setNewDesc] = useState<string>('');
   const [newDept, setNewDept] = useState<string>('Public Health Engineering');
   const [newDist, setNewDist] = useState<string>('Bhopal');
-  const [newCategory, setNewCategory] = useState<string>('Water Supply');
-  const [newDays, setNewDays] = useState<number>(30);
   const [newOfficer, setNewOfficer] = useState<string>('');
 
   const fetchInterventions = async () => {
@@ -52,11 +37,10 @@ export const InterventionsPage: React.FC = () => {
     try {
       const params = new URLSearchParams();
       if (statusFilter) params.append('status', statusFilter);
-
       const res = await apiClient.get(`/interventions?${params.toString()}`);
       setInterventions(res.data);
-    } catch (err) {
-      console.error('Failed to load interventions:', err);
+    } catch {
+      showToast('Failed to load interventions.', 'error');
     } finally {
       setIsLoading(false);
     }
@@ -66,435 +50,331 @@ export const InterventionsPage: React.FC = () => {
     fetchInterventions();
   }, [statusFilter]);
 
-  // Open detail
+  const handleStatusChange = async (id: number, newStatus: string) => {
+    setUpdatingId(id);
+    try {
+      await apiClient.patch(`/interventions/${id}/status`, { status: newStatus });
+      showToast(`Status updated to ${newStatus.replace('_', ' ')}.`, 'success');
+      fetchInterventions();
+    } catch (err: any) {
+      showToast(err?.response?.data?.detail || 'Requires Admin or Officer role.', 'error');
+    } finally {
+      setUpdatingId(null);
+    }
+  };
+
   const openDetail = async (id: number) => {
     setSelectedItvId(id);
-    setIsDetailLoading(true);
     try {
       const res = await apiClient.get(`/interventions/${id}`);
       setSelectedItv(res.data);
-      setNewStatusChange(res.data.status);
-    } catch (err) {
-      console.error('Failed to load intervention details:', err);
-    } finally {
-      setIsDetailLoading(false);
+      setStatusInput(res.data.status);
+    } catch {
+      showToast('Could not load details.', 'error');
     }
   };
 
-  // Submit milestone update
-  const handlePostUpdate = async (e: React.FormEvent) => {
+  const handleSaveUpdate = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedItvId || !newNotes.trim()) return;
-    setIsSubmittingUpdate(true);
+    if (!selectedItvId || !noteInput.trim()) return;
+    setIsSaving(true);
     try {
       await apiClient.post(`/interventions/${selectedItvId}/updates`, {
-        status_change: newStatusChange,
-        progress_percentage: newProgress,
-        notes: newNotes,
+        status_change: statusInput,
+        progress_percentage: statusInput === 'completed' ? 100 : 60,
+        notes: noteInput,
       });
-      setNewNotes('');
+      showToast('Intervention update saved.', 'success');
+      setNoteInput('');
       openDetail(selectedItvId);
       fetchInterventions();
-    } catch (err) {
-      console.error('Failed to post update:', err);
+    } catch (err: any) {
+      showToast(err?.response?.data?.detail || 'Save failed.', 'error');
     } finally {
-      setIsSubmittingUpdate(false);
+      setIsSaving(false);
     }
   };
 
-  // Submit custom intervention creation
-  const handleCreateIntervention = async (e: React.FormEvent) => {
+  const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!newTitle.trim()) return;
+    setIsSaving(true);
     try {
       const targetDate = new Date();
-      targetDate.setDate(targetDate.getDate() + newDays);
-
+      targetDate.setDate(targetDate.getDate() + 30);
       await apiClient.post('/interventions', {
         title: newTitle,
-        description: newDesc,
+        description: newDesc || newTitle,
         department: newDept,
         district: newDist,
-        target_category: newCategory,
+        target_category: 'Water Supply',
         target_end_date: targetDate.toISOString(),
-        assigned_officer: newOfficer || 'Field Operations Officer',
+        assigned_officer: newOfficer || 'Field Officer',
+        status: 'pending',
       });
-
-      setIsCreateModalOpen(false);
+      showToast('Intervention created!', 'success');
+      setIsCreateOpen(false);
       setNewTitle('');
       setNewDesc('');
       fetchInterventions();
-    } catch (err) {
-      console.error('Failed to create intervention:', err);
+    } catch (err: any) {
+      showToast(err?.response?.data?.detail || 'Requires Admin or Officer role.', 'error');
+    } finally {
+      setIsSaving(false);
     }
   };
 
   if (isLoading && interventions.length === 0) {
-    return <LoadingSpinner message="Querying intervention lifecycle registry..." />;
+    return <LoadingSpinner message="Loading interventions..." />;
   }
 
   return (
-    <div className="space-y-6">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-2 border-b border-[#E5E7F0]">
-        <div>
-          <div className="flex items-center gap-2">
-            <h1 className="text-xl sm:text-2xl font-black text-[#17243A] tracking-tight">
-              Intervention Management & Execution Tracking
-            </h1>
-            <span className="bg-[#EEF2FF] text-[#3730A3] border border-[#C7D2FE] text-[10px] font-bold px-2 py-0.5 rounded-full flex items-center gap-1">
-              <Workflow className="w-3 h-3 text-[#4568F5]" /> Field Operations
-            </span>
+    <div className="space-y-4">
+      <SectionHeader
+        title="Interventions"
+        subtitle="Track actions taken on the ground and update their progress"
+        icon={Workflow}
+        badgeText={`${interventions.length} Operations`}
+        actions={
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+              aria-label="Filter interventions by status"
+              className="text-xs border-2 border-[#222222] rounded-lg px-3 py-2 bg-[#FFFCF3] text-[#171717] font-bold"
+            >
+              <option value="">All Statuses</option>
+              <option value="pending">Pending</option>
+              <option value="approved">Approved</option>
+              <option value="in_progress">In Progress</option>
+              <option value="completed">Completed</option>
+            </select>
+
+            {canModify && (
+              <button
+                type="button"
+                onClick={() => setIsCreateOpen(true)}
+                className="bg-[#FFD92F] hover:bg-[#F5CC18] text-[#171717] border-2 border-[#222222] shadow-[2px_2px_0px_#222222] text-xs font-bold px-3.5 py-2 rounded-lg flex items-center gap-1 cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" /> New Intervention
+              </button>
+            )}
           </div>
-          <p className="text-xs text-[#7B8798] mt-0.5">
-            Operational governance tracking of active field remediations and preventive infrastructure upgrades
-          </p>
-        </div>
+        }
+      />
 
-        <div className="flex items-center gap-2">
-          <select
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
-            className="text-xs border border-[#E5E7F0] rounded-md px-2.5 py-1.5 bg-white text-[#17243A] focus:outline-none"
-          >
-            <option value="">All Operation Statuses</option>
-            <option value="in_progress">In Progress</option>
-            <option value="completed">Completed</option>
-            <option value="pending">Pending</option>
-          </select>
-
-          <button
-            onClick={() => setIsCreateModalOpen(true)}
-            className="bg-[#3730A3] hover:bg-[#2E2888] text-white text-xs font-bold px-3 py-1.5 rounded-lg flex items-center gap-1.5 shadow-xs transition-colors cursor-pointer"
-          >
-            <Plus className="w-3.5 h-3.5" /> Launch Custom Operation
-          </button>
-        </div>
-      </div>
-
-      {/* Interventions Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         {interventions.map((itv) => (
-          <div
-            key={itv.id}
-            className="bg-white rounded-xl border border-[#E5E7F0] p-5 shadow-xs hover:border-[#3730A3] hover:shadow-md transition-all flex flex-col justify-between"
-          >
-            <div>
-              <div className="flex items-center justify-between mb-2">
-                <span className="font-bold text-xs text-[#3730A3]">{itv.intervention_id}</span>
-                <Badge
-                  variant={
-                    itv.status === 'completed'
-                      ? 'success'
-                      : itv.status === 'in_progress'
-                      ? 'primary'
-                      : 'neutral'
-                  }
-                  size="sm"
-                  dot
-                >
-                  {itv.status.replace('_', ' ').toUpperCase()}
-                </Badge>
-              </div>
-
-              <h3 className="font-bold text-base text-[#17243A] leading-snug mb-2">{itv.title}</h3>
-
-              <div className="flex items-center gap-3 text-[11px] text-[#7B8798] mb-3">
-                <span className="font-semibold text-[#17243A] flex items-center gap-1">
-                  <MapPin className="w-3.5 h-3.5 text-[#64748B]" /> {itv.district}
+          <Card key={itv.id} className="p-4! flex flex-col justify-between space-y-3 hover:-translate-y-0.5">
+            <div className="space-y-2 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-bold text-[#171717] flex items-center gap-1">
+                  <MapPin className="w-3.5 h-3.5 text-[#E9542F]" /> {itv.district}
                 </span>
-                <span>•</span>
-                <span>{itv.department}</span>
+                <span
+                  className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold border border-[#222222] capitalize ${
+                    itv.status === 'completed'
+                      ? 'bg-[#FFD92F] text-[#171717]'
+                      : itv.status === 'pending'
+                      ? 'bg-[#E9542F] text-white'
+                      : 'bg-[#FFF3D6] text-[#171717]'
+                  }`}
+                >
+                  {itv.status.replace('_', ' ')}
+                </span>
               </div>
 
-              <p className="text-xs text-[#475569] bg-[#F8FAFC] p-3 rounded-xl border border-[#E5E7F0] mb-3 leading-relaxed">
-                {itv.description}
+              <h3 className="font-black text-sm text-[#171717]">{itv.title}</h3>
+              <p className="text-xs text-[#525252]">
+                Department: <strong className="text-[#171717]">{itv.department}</strong>
               </p>
 
-              {/* Observed Pre vs Post metrics preview */}
-              <div className="grid grid-cols-3 gap-2 bg-[#F0FDFA] p-2.5 rounded-lg border border-[#99F6E4] text-center text-xs mb-3">
-                <div>
-                  <span className="text-[10px] text-[#0F766E] uppercase font-bold block">Pre-ITV (30d)</span>
-                  <span className="font-bold text-[#17243A]">{itv.baseline_count} filings</span>
-                </div>
-                <div>
-                  <span className="text-[10px] text-[#0F766E] uppercase font-bold block">Post-ITV (30d)</span>
-                  <span className="font-bold text-[#17243A]">{itv.post_intervention_count} filings</span>
-                </div>
-                <div>
-                  <span className="text-[10px] text-[#0F766E] uppercase font-bold block">Observed Shift</span>
-                  <span
-                    className={`font-black ${
-                      itv.observed_reduction_pct >= 0 ? 'text-[#13B8A6]' : 'text-[#F06449]'
-                    }`}
-                  >
-                    {itv.observed_reduction_pct >= 0
-                      ? `-${itv.observed_reduction_pct}%`
-                      : `+${Math.abs(itv.observed_reduction_pct)}%`}
-                  </span>
-                </div>
-              </div>
-
-              <div className="flex items-center justify-between text-[11px] text-[#7B8798]">
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px] text-[#525252]">
                 <span className="flex items-center gap-1">
-                  <User className="w-3 h-3 text-[#64748B]" /> {itv.assigned_officer || 'Officer Assigned'}
+                  <User className="w-3.5 h-3.5" /> {itv.assigned_officer || 'Officer Assigned'}
                 </span>
                 <span className="flex items-center gap-1">
-                  <Calendar className="w-3 h-3 text-[#64748B]" />{' '}
-                  Target: {new Date(itv.target_end_date).toLocaleDateString()}
+                  <Calendar className="w-3.5 h-3.5" /> Started:{' '}
+                  {new Date(itv.start_date).toLocaleDateString()}
                 </span>
               </div>
             </div>
 
-            {/* Bottom action button */}
-            <div className="mt-4 pt-3 border-t border-[#E5E7F0] flex items-center justify-between">
-              <Link
-                to="/impact"
-                className="text-xs font-bold text-[#13B8A6] hover:underline flex items-center gap-1"
-              >
-                <TrendingDown className="w-3.5 h-3.5" /> Full Impact Verification
-              </Link>
+            <div className="pt-3 border-t-2 border-[#222222] flex flex-wrap items-center justify-between gap-2 text-xs">
+              {canModify ? (
+                <select
+                  value={itv.status}
+                  disabled={updatingId === itv.id}
+                  onChange={(e) => handleStatusChange(itv.id, e.target.value)}
+                  aria-label={`Update status for ${itv.title}`}
+                  className="border-2 border-[#222222] rounded-lg px-2.5 py-1.5 bg-[#FFF3D6] font-bold text-[#171717] cursor-pointer"
+                >
+                  <option value="pending">Status: Pending</option>
+                  <option value="approved">Status: Approved</option>
+                  <option value="in_progress">Status: In Progress</option>
+                  <option value="completed">Status: Completed</option>
+                </select>
+              ) : (
+                <span className="text-[#525252] font-semibold">Read-only view</span>
+              )}
 
               <button
+                type="button"
                 onClick={() => openDetail(itv.id)}
-                className="bg-[#3730A3] hover:bg-[#2E2888] text-white text-xs font-bold px-3 py-1.5 rounded-lg flex items-center gap-1 transition-colors cursor-pointer"
+                className="bg-[#FFD92F] hover:bg-[#F5CC18] border-2 border-[#222222] shadow-[2px_2px_0px_#222222] text-[#171717] font-bold px-3.5 py-1.5 rounded-lg cursor-pointer"
               >
-                Milestones & Updates <ArrowRight className="w-3.5 h-3.5" />
+                Updates & History
               </button>
             </div>
-          </div>
+          </Card>
         ))}
       </div>
 
-      {/* Intervention Detail & Milestone Log Modal */}
+      {/* Updates Modal */}
       <Modal
         isOpen={selectedItvId !== null}
-        onClose={() => { setSelectedItvId(null); setSelectedItv(null); }}
-        title={selectedItv?.title || 'Intervention Dossier'}
-        subtitle={`ID: ${selectedItv?.intervention_id} • Target District: ${selectedItv?.district}`}
-        maxWidth="xl"
+        onClose={() => {
+          setSelectedItvId(null);
+          setSelectedItv(null);
+        }}
+        title={selectedItv?.title || 'Intervention Details'}
+        subtitle={selectedItv ? `${selectedItv.department} • ${selectedItv.district}` : ''}
+        maxWidth="lg"
       >
-        {isDetailLoading || !selectedItv ? (
-          <LoadingSpinner message="Loading milestone updates and impact data..." />
-        ) : (
-          <div className="space-y-5 text-xs">
-            {/* Overview cards */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 bg-[#F8FAFC] p-3 rounded-xl border border-[#E5E7F0]">
-              <div>
-                <span className="text-[10px] font-bold text-[#7B8798] uppercase">Department</span>
-                <div className="font-bold text-[#17243A]">{selectedItv.department}</div>
-              </div>
-              <div>
-                <span className="text-[10px] font-bold text-[#7B8798] uppercase">Assigned Officer</span>
-                <div className="font-bold text-[#17243A]">{selectedItv.assigned_officer}</div>
-              </div>
-              <div>
-                <span className="text-[10px] font-bold text-[#7B8798] uppercase">Baseline Filings</span>
-                <div className="font-bold text-[#17243A]">{selectedItv.baseline_count} complaints</div>
-              </div>
-              <div>
-                <span className="text-[10px] font-bold text-[#7B8798] uppercase">Observed Reduction</span>
-                <div className="font-black text-[#13B8A6]">{selectedItv.observed_reduction_pct}%</div>
-              </div>
-            </div>
+        {selectedItv && (
+          <div className="space-y-4 text-xs">
+            <p className="p-3 bg-[#FFF3D6] rounded-xl border-2 border-[#222222] text-[#171717]">
+              {selectedItv.description}
+            </p>
 
-            {/* Scope */}
             <div>
-              <h4 className="font-bold text-[#17243A] mb-1">Operational Description</h4>
-              <p className="p-3 bg-white border border-[#E5E7F0] rounded-xl text-[#334155] leading-relaxed">
-                {selectedItv.description}
-              </p>
-            </div>
-
-            {/* Milestone Log Timeline */}
-            <div>
-              <h4 className="font-bold text-[#17243A] mb-2 flex items-center gap-1.5">
-                <Activity className="w-4 h-4 text-[#3730A3]" /> Historical Milestone Log ({selectedItv.updates?.length || 0})
-              </h4>
-              <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
+              <span className="font-bold text-[#171717] block mb-1.5">Progress Updates</span>
+              <div className="space-y-1.5 max-h-40 overflow-y-auto">
                 {selectedItv.updates?.map((u: InterventionUpdate) => (
-                  <div
-                    key={u.id}
-                    className="p-3 bg-[#F8FAFC] border border-[#E5E7F0] rounded-xl text-xs space-y-1"
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="font-bold text-[#17243A]">{u.updated_by}</span>
-                      <span className="text-[10px] text-[#7B8798]">
+                  <div key={u.id} className="p-2.5 rounded-lg bg-[#FFFCF3] border-2 border-[#222222]">
+                    <div className="flex justify-between font-bold text-[#171717]">
+                      <span>{u.updated_by}</span>
+                      <span className="text-[10px] text-[#525252] font-normal">
                         {new Date(u.created_at).toLocaleDateString()}
                       </span>
                     </div>
-                    <p className="text-[#334155] leading-relaxed">{u.notes}</p>
-                    <div className="flex items-center gap-2 pt-1 text-[10px] text-[#64748B]">
-                      <span>Progress: <strong>{u.progress_percentage}%</strong></span>
-                      {u.status_change && (
-                        <span>• Status: <strong>{u.status_change}</strong></span>
-                      )}
-                    </div>
+                    <p className="text-[#525252] mt-0.5">{u.notes}</p>
                   </div>
                 ))}
               </div>
             </div>
 
-            {/* Add New Milestone Update Form */}
-            <form onSubmit={handlePostUpdate} className="p-4 bg-[#F8FAFC] rounded-xl border border-[#E5E7F0] space-y-3">
-              <span className="font-bold text-[#17243A] flex items-center gap-1">
-                <Send className="w-3.5 h-3.5 text-[#3730A3]" /> Log Progress Milestone
-              </span>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-[11px] font-bold text-[#17243A] mb-1">
-                    Progress Percentage: {newProgress}%
-                  </label>
-                  <input
-                    type="range"
-                    min="10"
-                    max="100"
-                    step="5"
-                    value={newProgress}
-                    onChange={(e) => setNewProgress(parseInt(e.target.value))}
-                    className="w-full accent-[#3730A3] cursor-pointer"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-[11px] font-bold text-[#17243A] mb-1">Status Transition</label>
+            {canModify && (
+              <form onSubmit={handleSaveUpdate} className="p-3 bg-[#F5EBDD] rounded-xl border-2 border-[#222222] space-y-2">
+                <span className="font-black text-[#171717] block">Add Progress Update</span>
+                <div className="flex flex-wrap gap-2">
                   <select
-                    value={newStatusChange}
-                    onChange={(e) => setNewStatusChange(e.target.value)}
-                    className="w-full p-1.5 border border-[#E5E7F0] rounded-lg text-xs bg-white focus:outline-none"
+                    value={statusInput}
+                    onChange={(e) => setStatusInput(e.target.value)}
+                    className="p-2 border-2 border-[#222222] rounded-lg bg-[#FFFCF3] font-bold text-[#171717]"
                   >
+                    <option value="pending">Pending</option>
+                    <option value="approved">Approved</option>
                     <option value="in_progress">In Progress</option>
-                    <option value="completed">Completed (Mark Finished)</option>
-                    <option value="under_review">Under Review</option>
+                    <option value="completed">Completed</option>
                   </select>
+                  <input
+                    type="text"
+                    required
+                    placeholder="Write update note..."
+                    value={noteInput}
+                    onChange={(e) => setNoteInput(e.target.value)}
+                    className="flex-1 min-w-[160px] p-2 border-2 border-[#222222] rounded-lg bg-[#FFFCF3] text-[#171717]"
+                  />
+                  <button
+                    type="submit"
+                    disabled={isSaving}
+                    className="bg-[#FFD92F] hover:bg-[#F5CC18] border-2 border-[#222222] text-[#171717] font-bold px-4 py-2 rounded-lg cursor-pointer"
+                  >
+                    {isSaving ? 'Saving...' : 'Save'}
+                  </button>
                 </div>
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-bold text-[#17243A] mb-1">
-                  Field Observations & Progress Notes
-                </label>
-                <textarea
-                  rows={2}
-                  required
-                  value={newNotes}
-                  onChange={(e) => setNewNotes(e.target.value)}
-                  placeholder="Record work completion details, equipment serials, or inspection feedback..."
-                  className="w-full p-2 border border-[#E5E7F0] rounded-lg text-xs bg-white focus:outline-none"
-                />
-              </div>
-
-              <div className="text-right">
-                <button
-                  type="submit"
-                  disabled={isSubmittingUpdate}
-                  className="px-4 py-2 bg-[#3730A3] hover:bg-[#2E2888] text-white font-bold text-xs rounded-lg transition-colors cursor-pointer"
-                >
-                  {isSubmittingUpdate ? 'Logging...' : 'Save Milestone Update'}
-                </button>
-              </div>
-            </form>
+              </form>
+            )}
           </div>
         )}
       </Modal>
 
-      {/* Create Custom Operation Modal */}
+      {/* New Intervention Modal */}
       <Modal
-        isOpen={isCreateModalOpen}
-        onClose={() => setIsCreateModalOpen(false)}
-        title="Launch Custom Preventive Operation"
-        subtitle="Initialize targeted field intervention for specific department & district"
-        maxWidth="lg"
+        isOpen={isCreateOpen}
+        onClose={() => setIsCreateOpen(false)}
+        title="New Intervention"
+        maxWidth="md"
       >
-        <form onSubmit={handleCreateIntervention} className="space-y-4 text-xs">
+        <form onSubmit={handleCreate} className="space-y-3 text-xs">
           <div>
-            <label className="block font-bold text-[#17243A] mb-1">Operation Title</label>
+            <label className="block font-bold text-[#171717] mb-1">Intervention Name</label>
             <input
               type="text"
               required
-              placeholder="e.g. Submersible Impeller Overhaul Drive"
               value={newTitle}
               onChange={(e) => setNewTitle(e.target.value)}
-              className="w-full p-2 border border-[#E5E7F0] rounded-lg bg-[#F8FAFC]"
+              placeholder="e.g. Pipeline Repair Drive"
+              className="w-full p-2 border-2 border-[#222222] rounded-lg bg-[#FFFCF3] text-[#171717]"
             />
           </div>
-
           <div>
-            <label className="block font-bold text-[#17243A] mb-1">Scope & Engineering Action</label>
+            <label className="block font-bold text-[#171717] mb-1">Description</label>
             <textarea
-              rows={3}
-              required
-              placeholder="Describe exact actions to prevent recurrence..."
+              rows={2}
               value={newDesc}
               onChange={(e) => setNewDesc(e.target.value)}
-              className="w-full p-2 border border-[#E5E7F0] rounded-lg bg-[#F8FAFC]"
+              placeholder="Brief plan..."
+              className="w-full p-2 border-2 border-[#222222] rounded-lg bg-[#FFFCF3] text-[#171717]"
             />
           </div>
-
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-2 gap-2">
             <div>
-              <label className="block font-bold text-[#17243A] mb-1">Department</label>
-              <select
+              <label className="block font-bold text-[#171717] mb-1">Department</label>
+              <input
+                type="text"
+                required
                 value={newDept}
                 onChange={(e) => setNewDept(e.target.value)}
-                className="w-full p-2 border border-[#E5E7F0] rounded-lg bg-[#F8FAFC]"
-              >
-                <option value="Public Health Engineering">Public Health Engineering</option>
-                <option value="Electricity (MPPKVVCL / MPMKVVCL)">Electricity</option>
-                <option value="Public Works Department">Public Works</option>
-                <option value="Food and Civil Supplies">Food and Civil Supplies</option>
-                <option value="Health and Family Welfare">Healthcare</option>
-                <option value="Municipal Administration">Municipal Administration</option>
-              </select>
+                className="w-full p-2 border-2 border-[#222222] rounded-lg bg-[#FFFCF3] text-[#171717]"
+              />
             </div>
             <div>
-              <label className="block font-bold text-[#17243A] mb-1">Target District</label>
+              <label className="block font-bold text-[#171717] mb-1">District</label>
               <input
                 type="text"
                 required
                 value={newDist}
                 onChange={(e) => setNewDist(e.target.value)}
-                className="w-full p-2 border border-[#E5E7F0] rounded-lg bg-[#F8FAFC]"
+                className="w-full p-2 border-2 border-[#222222] rounded-lg bg-[#FFFCF3] text-[#171717]"
               />
             </div>
           </div>
-
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block font-bold text-[#17243A] mb-1">Category</label>
-              <input
-                type="text"
-                required
-                value={newCategory}
-                onChange={(e) => setNewCategory(e.target.value)}
-                className="w-full p-2 border border-[#E5E7F0] rounded-lg bg-[#F8FAFC]"
-              />
-            </div>
-            <div>
-              <label className="block font-bold text-[#17243A] mb-1">Assigned Field Officer</label>
-              <input
-                type="text"
-                placeholder="e.g. Er. Sunita Sharma"
-                value={newOfficer}
-                onChange={(e) => setNewOfficer(e.target.value)}
-                className="w-full p-2 border border-[#E5E7F0] rounded-lg bg-[#F8FAFC]"
-              />
-            </div>
+          <div>
+            <label className="block font-bold text-[#171717] mb-1">Assigned Officer</label>
+            <input
+              type="text"
+              value={newOfficer}
+              onChange={(e) => setNewOfficer(e.target.value)}
+              placeholder="Officer name"
+              className="w-full p-2 border-2 border-[#222222] rounded-lg bg-[#FFFCF3] text-[#171717]"
+            />
           </div>
-
-          <div className="pt-3 border-t border-[#E5E7F0] flex items-center justify-end gap-2">
+          <div className="flex justify-end gap-2 pt-2">
             <button
               type="button"
-              onClick={() => setIsCreateModalOpen(false)}
-              className="px-3 py-2 text-xs font-bold text-[#64748B] hover:bg-[#F8FAFC] rounded-lg"
+              onClick={() => setIsCreateOpen(false)}
+              className="px-3 py-2 text-[#525252] font-bold cursor-pointer"
             >
               Cancel
             </button>
             <button
               type="submit"
-              className="px-4 py-2 text-xs font-bold bg-[#3730A3] hover:bg-[#2E2888] text-white rounded-lg shadow-xs"
+              disabled={isSaving}
+              className="px-4 py-2 bg-[#FFD92F] hover:bg-[#F5CC18] border-2 border-[#222222] text-[#171717] font-bold rounded-lg cursor-pointer"
             >
-              Deploy Operation
+              {isSaving ? 'Creating...' : 'Create'}
             </button>
           </div>
         </form>

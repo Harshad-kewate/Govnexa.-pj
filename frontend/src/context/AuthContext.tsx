@@ -9,6 +9,7 @@ interface AuthContextType {
   isLoading: boolean;
   login: (email: string, password: string) => Promise<void>;
   demoLogin: (role: Role) => Promise<void>;
+  refreshUser: () => Promise<void>;
   logout: () => void;
 }
 
@@ -34,7 +35,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setIsLoading(false);
     };
 
+    const handleUnauthorized = () => {
+      setUser(null);
+    };
+
     initAuth();
+    window.addEventListener('govnexa:unauthorized', handleUnauthorized);
+    return () => window.removeEventListener('govnexa:unauthorized', handleUnauthorized);
   }, []);
 
   const login = async (email: string, password: string) => {
@@ -69,6 +76,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setUser(null);
   };
 
+  const refreshUser = async () => {
+    const token = localStorage.getItem('govnexa_token');
+    if (!token) return;
+    const meRes = await apiClient.get<User>('/auth/me');
+    setUser(meRes.data);
+  };
+
   return (
     <AuthContext.Provider
       value={{
@@ -78,6 +92,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         isLoading,
         login,
         demoLogin,
+        refreshUser,
         logout,
       }}
     >

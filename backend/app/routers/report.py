@@ -11,6 +11,7 @@ from app.models.intervention import Intervention
 from app.models.recommendation import PreventiveRecommendation
 from app.schemas.report import ReportSummaryResponse
 from app.services.reporting_service import reporting_service
+from app.utils.datetime_utils import utc_now
 
 router = APIRouter(prefix="/reports", tags=["Report Generation"])
 
@@ -85,7 +86,7 @@ def get_report_summary(
 
     return {
         "title": scope_title,
-        "generated_at": datetime.utcnow(),
+        "generated_at": utc_now(),
         "date_range": {"start": None, "end": None},
         "total_grievances": total_g,
         "recurring_grievances": recurring_g,
@@ -114,7 +115,7 @@ def export_csv(
         department=department,
         district=district
     )
-    filename = f"govnexa_{report_type}_{datetime.utcnow().strftime('%Y%m%d_%H%M')}.csv"
+    filename = f"govnexa_{report_type}_{utc_now().strftime('%Y%m%d_%H%M')}.csv"
     return Response(
         content=csv_data,
         media_type="text/csv",

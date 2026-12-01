@@ -1,6 +1,7 @@
 from datetime import datetime
 from sqlalchemy import Column, Integer, String, Text, Float, Boolean, DateTime, Index
 from app.database import Base
+from app.utils.datetime_utils import utc_now
 
 class Grievance(Base):
     __tablename__ = "grievances"
@@ -16,7 +17,7 @@ class Grievance(Base):
     latitude = Column(Float, nullable=True)
     longitude = Column(Float, nullable=True)
     
-    submission_date = Column(DateTime, index=True, nullable=False, default=datetime.utcnow)
+    submission_date = Column(DateTime, index=True, nullable=False, default=utc_now)
     status = Column(String(50), index=True, default="pending")  # pending, in_progress, resolved, escalated
     priority = Column(String(20), index=True, default="medium")  # low, medium, high, critical
     
@@ -30,7 +31,7 @@ class Grievance(Base):
     resolution_notes = Column(Text, nullable=True)
     officer_feedback = Column(Text, nullable=True)
     
-    created_at = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(DateTime, default=utc_now)
 
     __table_args__ = (
         Index("idx_grievance_dept_dist", "department", "district"),

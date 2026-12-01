@@ -9,6 +9,7 @@ from app.models.grievance import Grievance
 from app.models.analysis import RootCauseCluster
 from app.models.intervention import Intervention
 from app.models.audit import AuditLog
+from app.utils.datetime_utils import utc_now
 from app.schemas.grievance import (
     GrievanceCreate,
     GrievanceUpdate,
@@ -16,6 +17,7 @@ from app.schemas.grievance import (
     GrievanceListResponse
 )
 from app.services.auth import get_current_user
+from app.services.notification_service import notification_service
 from app.models.user import User
 
 router = APIRouter(prefix="/grievances", tags=["Grievance Management"])
@@ -185,7 +187,7 @@ def create_grievance(
 ):
     # Auto-generate grievance ID: MP-YYYYMMDD-XXXX
     count_today = db.query(Grievance).count()
-    date_code = datetime.utcnow().strftime("%Y%m%d")
+    date_code = utc_now().strftime("%Y%m%d")
     gid = f"MP-{date_code}-{count_today + 1:04d}"
 
     grievance = Grievance(
@@ -198,7 +200,7 @@ def create_grievance(
         locality=payload.locality,
         latitude=payload.latitude,
         longitude=payload.longitude,
-        submission_date=payload.submission_date or datetime.utcnow(),
+        submission_date=payload.submission_date or utc_now(),
         status=payload.status or "pending",
         priority=payload.priority or "medium",
         is_recurring=False,
@@ -219,6 +221,19 @@ def create_grievance(
     db.add(audit)
     db.commit()
 
+    is_high_risk = (grievance.priority or "").lower() in ("high", "critical")
+    notification_service.create_notification(
+        db=db,
+        title=f"{'High-Risk ' if is_high_risk else ''}New Grievance: {gid}",
+        message=f"{grievance.title} in {grievance.district} ({grievance.department}).",
+        notification_type="high_risk_grievance" if is_high_risk else "new_grievance",
+        severity="warning" if is_high_risk else "info",
+        target_role="all",
+        related_entity_type="grievance",
+        related_entity_id=str(grievance.id),
+        link_url="/grievances"
+    )
+
     return grievance
 
 @router.patch("/{id}", response_model=GrievanceResponse)
@@ -235,7 +250,7 @@ def update_grievance(
     if payload.status:
         grievance.status = payload.status
         if payload.status == "resolved" and not grievance.resolution_date:
-            grievance.resolution_date = datetime.utcnow()
+            grievance.resolution_date = utc_now()
     if payload.priority:
         grievance.priority = payload.priority
     if payload.resolution_notes is not None:
@@ -260,5 +275,18 @@ def update_grievance(
     )
     db.add(audit)
     db.commit()
+
+    if payload.status or payload.priority:
+        notification_service.create_notification(
+            db=db,
+            title=f"Grievance Updated: {grievance.grievance_id}",
+            message=f"Status is now '{grievance.status}' ({grievance.district} - {grievance.department}).",
+            notification_type="high_risk_grievance" if grievance.priority == "critical" else "new_grievance",
+            severity="success" if grievance.status == "resolved" else "info",
+            target_role="all",
+            related_entity_type="grievance",
+            related_entity_id=str(grievance.id),
+            link_url="/grievances"
+        )
 
     return grievance

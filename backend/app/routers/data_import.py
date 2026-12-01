@@ -1,4 +1,5 @@
 import io
+import os
 import csv
 from datetime import datetime
 from typing import List, Dict, Any, Optional
@@ -6,15 +7,42 @@ from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, R
 from sqlalchemy.orm import Session
 import pandas as pd
 
+from app.config import settings
 from app.database import get_db
 from app.models.grievance import Grievance
 from app.models.audit import AuditLog
 from app.services.auth import get_current_user, require_role
+from app.services.notification_service import notification_service
 from app.models.user import User
+from app.utils.datetime_utils import utc_now
 
 router = APIRouter(prefix="/data", tags=["Data Import & Management"])
 
 REQUIRED_COLUMNS = ["title", "description", "department", "category", "district"]
+
+def validate_uploaded_csv(file: UploadFile, content: bytes):
+    """Validates file extension, size limits, and sanitizes filename against path traversal."""
+    sanitized_name = os.path.basename(file.filename or "")
+    if not sanitized_name.lower().endswith(".csv"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Security validation failed: Only .csv spreadsheet files are permitted."
+        )
+
+    max_bytes = settings.MAX_UPLOAD_SIZE_MB * 1024 * 1024
+    if len(content) > max_bytes:
+        raise HTTPException(
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            detail=f"Uploaded file exceeds maximum permitted size of {settings.MAX_UPLOAD_SIZE_MB}MB."
+        )
+
+    if len(content.strip()) == 0:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Uploaded file is empty."
+        )
+
+    return sanitized_name
 
 @router.get("/template")
 def get_csv_template():
@@ -34,7 +62,7 @@ def get_csv_template():
         "Nehru Nagar",
         "23.2599",
         "77.4126",
-        datetime.utcnow().strftime("%Y-%m-%d"),
+        utc_now().strftime("%Y-%m-%d"),
         "high",
         "pending"
     ])
@@ -47,10 +75,9 @@ def get_csv_template():
 @router.post("/preview-csv")
 async def preview_csv(file: UploadFile = File(...)):
     """Inspects uploaded CSV: auto-detects columns, rows preview, missing fields check."""
-    if not file.filename.endswith(".csv"):
-        raise HTTPException(status_code=400, detail="Only .csv files are supported.")
-
     content = await file.read()
+    sanitized_filename = validate_uploaded_csv(file, content)
+
     try:
         df = pd.read_csv(io.BytesIO(content), encoding="utf-8")
     except UnicodeDecodeError:
@@ -77,7 +104,7 @@ async def preview_csv(file: UploadFile = File(...)):
     missing_required = [req for req, mapped in col_mapping.items() if not mapped]
 
     return {
-        "filename": file.filename,
+        "filename": sanitized_filename,
         "total_rows": total_rows,
         "detected_columns": columns,
         "suggested_mapping": col_mapping,
@@ -95,6 +122,8 @@ async def import_csv(
 ):
     """Imports validated CSV rows into the Grievance table."""
     content = await file.read()
+    validate_uploaded_csv(file, content)
+
     try:
         df = pd.read_csv(io.BytesIO(content), encoding="utf-8")
     except UnicodeDecodeError:
@@ -132,7 +161,7 @@ async def import_csv(
     errors = []
 
     count_in_db = db.query(Grievance).count()
-    date_code = datetime.utcnow().strftime("%Y%m%d")
+    date_code = utc_now().strftime("%Y%m%d")
 
     records_to_insert = []
     for idx, row in df.iterrows():
@@ -160,7 +189,7 @@ async def import_csv(
             gid = f"MP-{date_code}-{count_in_db + success_count + 1:04d}"
             
             # Dates
-            sub_date = datetime.utcnow()
+            sub_date = utc_now()
             if "submission_date" in row and pd.notna(row["submission_date"]):
                 try:
                     sub_date = pd.to_datetime(row["submission_date"]).to_pydatetime()
@@ -202,6 +231,19 @@ async def import_csv(
     )
     db.add(audit)
     db.commit()
+
+    if success_count > 0:
+        notification_service.create_notification(
+            db=db,
+            title="Bulk CSV Data Import Completed",
+            message=f"{success_count} new grievances imported from {file.filename} ({duplicate_count} duplicates skipped).",
+            notification_type="system",
+            severity="success",
+            target_role="all",
+            related_entity_type="system",
+            related_entity_id=file.filename,
+            link_url="/grievances"
+        )
 
     return {
         "status": "success",

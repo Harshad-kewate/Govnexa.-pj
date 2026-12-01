@@ -3,22 +3,19 @@
 
 @layer base {
   :root {
-    --bg-main: #F5F3FF;
-    --bg-secondary: #F8FAFC;
-    --bg-card: #FFFFFF;
-    --primary-indigo: #3730A3;
-    --electric-blue: #4568F5;
-    --teal-accent: #13B8A6;
-    --chartreuse-accent: #D4E84B;
-    --tomato-red: #F06449;
-    --text-primary: #17243A;
-    --text-secondary: #7B8798;
-    --border-color: #E5E7F0;
+    --bg-main: #FFF3D6;
+    --bg-card: #FFFCF3;
+    --bg-navbar: #F5EBDD;
+    --accent-yellow: #FFD92F;
+    --accent-orange: #E9542F;
+    --text-primary: #171717;
+    --text-secondary: #525252;
+    --border-ink: #222222;
   }
 
   body {
-    background-color: #F5F3FF;
-    color: #17243A;
+    background-color: #FFF3D6;
+    color: #171717;
     font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
     margin: 0;
     padding: 0;
@@ -33,20 +30,21 @@
   height: 6px;
 }
 ::-webkit-scrollbar-track {
-  background: #F1F5F9;
+  background: #F5EBDD;
 }
 ::-webkit-scrollbar-thumb {
-  background: #CBD5E1;
+  background: #222222;
   border-radius: 4px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #94A3B8;
+  background: #E9542F;
 }
 
-/* Leaflet map styles container */
+/* Leaflet map container reliability */
 .leaflet-container {
   width: 100%;
   height: 100%;
   border-radius: 0.75rem;
   z-index: 10;
+  background-color: #FFF3D6;
 }

@@ -28,6 +28,11 @@ class InterventionCreate(BaseModel):
     target_end_date: datetime
     assigned_officer: Optional[str] = None
     notes: Optional[str] = None
+    status: Optional[str] = "pending"
+
+class InterventionStatusUpdate(BaseModel):
+    status: str  # pending, approved, in_progress, under_review, completed
+    notes: Optional[str] = None
 
 class InterventionResponse(BaseModel):
     id: int

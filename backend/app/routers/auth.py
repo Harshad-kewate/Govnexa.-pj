@@ -6,7 +6,15 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.models.user import User
 from app.models.audit import AuditLog
-from app.schemas.auth import Token, UserLogin, UserCreate, UserResponse
+from app.schemas.auth import (
+    Token,
+    UserLogin,
+    UserCreate,
+    UserResponse,
+    PasswordChangeRequest,
+    ProfileUpdateRequest,
+    ForgotPasswordRequest
+)
 from app.services.auth import hash_password, verify_password, create_access_token, get_current_user
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
@@ -104,3 +112,58 @@ def register(user_in: UserCreate, db: Session = Depends(get_db)):
 @router.get("/me", response_model=UserResponse)
 def get_me(current_user: User = Depends(get_current_user)):
     return current_user
+
+@router.patch("/me", response_model=UserResponse)
+def update_profile(
+    payload: ProfileUpdateRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    if payload.full_name and payload.full_name.strip():
+        current_user.full_name = payload.full_name.strip()
+    if payload.department is not None:
+        current_user.department = payload.department.strip() or None
+    db.commit()
+    db.refresh(current_user)
+    return current_user
+
+@router.post("/change-password")
+def change_password(
+    payload: PasswordChangeRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    if not verify_password(payload.current_password, current_user.hashed_password):
+        raise HTTPException(status_code=400, detail="Current password is incorrect.")
+    if len(payload.new_password) < 6:
+        raise HTTPException(status_code=400, detail="New password must be at least 6 characters.")
+    current_user.hashed_password = hash_password(payload.new_password)
+    audit = AuditLog(
+        user_email=current_user.email,
+        action="CHANGE_PASSWORD",
+        entity_type="USER",
+        entity_id=str(current_user.id),
+        details="User updated account password."
+    )
+    db.add(audit)
+    db.commit()
+    return {"status": "success", "message": "Password updated successfully."}
+
+@router.post("/forgot-password")
+def forgot_password_request(payload: ForgotPasswordRequest, db: Session = Depends(get_db)):
+    """Records a password reset request in the audit log without exposing account existence."""
+    user = db.query(User).filter(User.email == payload.email).first()
+    if user:
+        audit = AuditLog(
+            user_email=payload.email,
+            action="PASSWORD_RESET_REQUEST",
+            entity_type="USER",
+            entity_id=str(user.id),
+            details="Password reset assistance requested via login screen."
+        )
+        db.add(audit)
+        db.commit()
+    return {
+        "status": "accepted",
+        "message": "If an official account matches this email, your departmental IT administrator has been notified to issue a secure reset link."
+    }

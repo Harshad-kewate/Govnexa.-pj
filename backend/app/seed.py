@@ -11,6 +11,7 @@ from app.models.audit import AuditLog
 from app.services.auth import hash_password
 from app.services.ai_engine import ai_engine
 from app.services.impact_service import impact_service
+from app.utils.datetime_utils import utc_now
 
 # Madhya Pradesh District Coordinates & Localities
 MP_DISTRICTS = {
@@ -175,7 +176,7 @@ def seed_database(db: Session = None):
             return
 
         print("Generating 1,200+ realistic synthetic Madhya Pradesh grievances...")
-        now = datetime.utcnow()
+        now = utc_now()
         grievances = []
         g_idx = 1
 

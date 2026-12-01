@@ -5,6 +5,7 @@ interface BadgeProps {
   children: React.ReactNode;
   size?: 'sm' | 'md';
   dot?: boolean;
+  icon?: React.ReactNode;
 }
 
 export const Badge: React.FC<BadgeProps> = ({
@@ -12,38 +13,40 @@ export const Badge: React.FC<BadgeProps> = ({
   children,
   size = 'md',
   dot = false,
+  icon,
 }) => {
   const variantStyles = {
-    primary: 'bg-[#EEF2FF] text-[#3730A3] border-[#C7D2FE]',
-    success: 'bg-[#F0FDF4] text-[#166534] border-[#BBF7D0]',
-    warning: 'bg-[#FEFCE8] text-[#854D0E] border-[#FEF08A]',
-    danger: 'bg-[#FEF2F2] text-[#991B1B] border-[#FECACA]',
-    info: 'bg-[#F0FDFA] text-[#0F766E] border-[#99F6E4]',
-    neutral: 'bg-[#F8FAFC] text-[#475569] border-[#E2E8F0]',
+    primary: 'bg-[#FFD92F] text-[#171717] border-[#222222]',
+    success: 'bg-[#FFF3D6] text-[#171717] border-[#222222]',
+    warning: 'bg-[#E9542F]/20 text-[#171717] border-[#222222]',
+    danger: 'bg-[#E9542F] text-white border-[#222222]',
+    info: 'bg-[#F5EBDD] text-[#171717] border-[#222222]',
+    neutral: 'bg-[#FFFCF3] text-[#171717] border-[#222222]',
   };
 
   const dotColors = {
-    primary: 'bg-[#4568F5]',
-    success: 'bg-[#13B8A6]',
-    warning: 'bg-[#EAB308]',
-    danger: 'bg-[#F06449]',
-    info: 'bg-[#14B8A6]',
-    neutral: 'bg-[#94A3B8]',
+    primary: 'bg-[#222222]',
+    success: 'bg-[#FFD92F]',
+    warning: 'bg-[#E9542F]',
+    danger: 'bg-white',
+    info: 'bg-[#222222]',
+    neutral: 'bg-[#525252]',
   };
 
   const sizeStyles = {
-    sm: 'text-xs px-2 py-0.5 gap-1',
+    sm: 'text-[11px] px-2 py-0.5 gap-1',
     md: 'text-xs px-2.5 py-1 gap-1.5',
   };
 
   return (
     <span
-      className={`inline-flex items-center font-medium rounded-full border ${variantStyles[variant]} ${sizeStyles[size]}`}
+      className={`inline-flex items-center font-bold rounded-full border ${variantStyles[variant]} ${sizeStyles[size]}`}
     >
-      {dot && (
+      {icon && <span className="shrink-0">{icon}</span>}
+      {dot && !icon && (
         <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${dotColors[variant]}`} />
       )}
-      {children}
+      <span>{children}</span>
     </span>
   );
 };

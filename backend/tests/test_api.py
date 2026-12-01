@@ -102,3 +102,9 @@ def test_reports_export_html(client):
     assert res.status_code == 200
     assert "text/html" in res.headers["content-type"]
     assert "GOVNEXA INTELLIGENCE PLATFORM" in res.text
+
+def test_spa_frontend_serving(client):
+    res = client.get("/")
+    assert res.status_code == 200
+    assert "text/html" in res.headers["content-type"]
+    assert "GOVNEXA" in res.text

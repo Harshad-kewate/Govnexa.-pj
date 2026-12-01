@@ -23,5 +23,9 @@ def officer_token():
     return create_access_token(data={"sub": "officer.phe@govnexa.mp.gov.in", "role": "officer"})
 
 @pytest.fixture(scope="session")
+def analyst_token():
+    return create_access_token(data={"sub": "analyst.data@govnexa.mp.gov.in", "role": "analyst"})
+
+@pytest.fixture(scope="session")
 def auth_headers(admin_token):
     return {"Authorization": f"Bearer {admin_token}"}

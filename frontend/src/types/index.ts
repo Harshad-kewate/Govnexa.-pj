@@ -117,7 +117,7 @@ export interface Intervention {
   start_date: string;
   target_end_date: string;
   actual_end_date?: string;
-  status: 'pending' | 'in_progress' | 'under_review' | 'completed';
+  status: 'pending' | 'approved' | 'in_progress' | 'under_review' | 'completed';
   baseline_count: number;
   post_intervention_count: number;
   observed_reduction_pct: number;
@@ -155,4 +155,86 @@ export interface DashboardKPIs {
   active_interventions: number;
   total_interventions: number;
   root_cause_clusters: number;
+}
+
+export interface DistrictPoint {
+  district: string;
+  total: number;
+  recurring: number;
+  pending: number;
+  in_progress?: number;
+  resolved?: number;
+  lat: number;
+  lng: number;
+  recurrence_rate: number;
+  risk_level: 'Critical' | 'High' | 'Medium' | 'Low' | 'No Data';
+  top_categories?: Array<{ category: string; count: number }>;
+  departments?: Array<{ department: string; count: number }>;
+  has_data: boolean;
+}
+
+export interface NotificationItem {
+  id: number;
+  title: string;
+  message: string;
+  notification_type:
+    | 'new_grievance'
+    | 'high_risk_grievance'
+    | 'new_analysis'
+    | 'intervention_assigned'
+    | 'intervention_status'
+    | 'critical_recurrence'
+    | 'system';
+  severity: 'info' | 'warning' | 'critical' | 'success';
+  target_role: string;
+  related_entity_type?: string;
+  related_entity_id?: string;
+  link_url?: string;
+  is_read: boolean;
+  read_by?: string;
+  created_at: string;
+}
+
+export interface NotificationListResponse {
+  unread_count: number;
+  total: number;
+  items: NotificationItem[];
+}
+
+export interface RecentActivity {
+  id: string;
+  action: string;
+  entity_type: string;
+  entity_id?: string;
+  actor: string;
+  details: string;
+  timestamp: string;
+}
+
+export interface GrievanceDetailResponse {
+  grievance: Grievance;
+  cluster_info?: {
+    id: number;
+    cluster_name: string;
+    observed_pattern: string;
+    possible_root_cause: string;
+    confidence_score: number;
+    status: string;
+  } | null;
+  similar_grievances: Array<{
+    id: number;
+    grievance_id: string;
+    title: string;
+    locality?: string;
+    status: string;
+    submission_date: string;
+  }>;
+  related_intervention?: {
+    id: number;
+    intervention_id: string;
+    title: string;
+    status: string;
+    start_date: string;
+    observed_reduction_pct: number;
+  } | null;
 }
